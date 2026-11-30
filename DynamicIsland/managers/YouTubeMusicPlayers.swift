@@ -18,6 +18,8 @@ final class YouTubeMusicPlayers {
     static let shared = YouTubeMusicPlayers()
 
     enum Outcome: Equatable {
+        /// NotchFlow's own built-in player.
+        case builtIn
         case app
         case browser(String)
         /// macOS didn't let NotchFlow control that browser (Automation).
@@ -36,16 +38,29 @@ final class YouTubeMusicPlayers {
     /// Whether the YouTube Music desktop app is installed.
     var hasDesktopApp: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: appBundleID) != nil }
 
-    func play(videoID: String) async -> Outcome {
-        if hasDesktopApp, await playInApp(videoID) { return .app }
-        guard let url = MusicSearchPolicy.youtubeMusicWatchURL(videoID: videoID) else { return .failed }
-        return await load(url, reveal: false)
+    private var destination: YouTubeMusicPlayerPolicy.Destination {
+        YouTubeMusicPlayerPolicy.Destination(rawValue: Defaults[.youtubeMusicDestination]) ?? .builtIn
     }
 
-    /// The song couldn't be matched: YouTube Music's search for it, in the
-    /// same player window, brought forward so you can pick.
+    func play(videoID: String) async -> Outcome {
+        switch destination {
+        case .builtIn:
+            return YouTubeMusicWebPlayer.shared.play(videoID: videoID) ? .builtIn : .failed
+        case .desktopApp:
+            if hasDesktopApp, await playInApp(videoID) { return .app }
+            // The app isn't there or didn't answer: the built-in player instead.
+            return YouTubeMusicWebPlayer.shared.play(videoID: videoID) ? .builtIn : .failed
+        case .browser:
+            guard let url = MusicSearchPolicy.youtubeMusicWatchURL(videoID: videoID) else { return .failed }
+            return await load(url, reveal: false)
+        }
+    }
+
+    /// The song couldn't be matched: YouTube Music's search for it, shown so you can pick.
     func showSearch(_ url: URL) async -> Outcome {
-        await load(url, reveal: true)
+        if destination == .browser { return await load(url, reveal: true) }
+        YouTubeMusicWebPlayer.shared.showSearch(url)
+        return .builtIn
     }
 
     // MARK: The desktop app
@@ -60,7 +75,8 @@ final class YouTubeMusicPlayers {
             guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: appBundleID) else { return false }
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.activates = false
-            configuration.hides = true
+            // Not hidden: its API Server asks once, in its window, to allow NotchFlow.
+            configuration.hides = false
             _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
         }
         // Its API server (the "API Server" plugin) answers a moment after it starts.

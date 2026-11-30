@@ -149,14 +149,20 @@ final class MusicSearchService: ObservableObject {
                 } else if let search = MusicSearchPolicy.youtubeMusicURL(title: result.title, artist: result.artist) {
                     // Not matched: YouTube Music's search, in the player window, brought forward to pick.
                     outcome = await players.showSearch(search)
-                    if case .browser = outcome {
+                    switch outcome {
+                    case .builtIn, .browser:
                         message = "Couldn't match the exact song: pick it in YouTube Music."
                         return
+                    default:
+                        break
                     }
                 } else {
                     outcome = .failed
                 }
                 switch outcome {
+                case .builtIn:
+                    message = "Playing \(result.title)."
+                    return
                 case .app:
                     message = "Playing \(result.title) in YouTube Music."
                     return

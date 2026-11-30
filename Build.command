@@ -195,6 +195,8 @@ printf '\nChecking native hosting and communications...\n'
 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library "$SOURCE_DIR/DynamicIsland/helpers/NotchHostingView.swift" "$SOURCE_DIR/tests/NotchHostingSizeRegression.swift" -o "$BUILD_ROOT/NotchHostingSizeRegression"
 "$BUILD_ROOT/NotchHostingSizeRegression"
 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library "$SOURCE_DIR/DynamicIsland/Communications/CommunicationModels.swift" "$SOURCE_DIR/DynamicIsland/Communications/CommunicationsPolicy.swift" "$SOURCE_DIR/DynamicIsland/Communications/CallClassificationPolicy.swift" "$SOURCE_DIR/DynamicIsland/Communications/CallAudioPolicy.swift" "$SOURCE_DIR/tests/CommunicationsRegression.swift" -o "$BUILD_ROOT/CommunicationsRegression"
+/usr/bin/xcrun swiftc -swift-version 5 -parse-as-library "$SOURCE_DIR/DynamicIsland/helpers/YouTubeMusicPlayerPolicy.swift" "$SOURCE_DIR/tests/YouTubeMusicPlayerRegression.swift" -o "$BUILD_ROOT/YouTubeMusicPlayerRegression"
+"$BUILD_ROOT/YouTubeMusicPlayerRegression"
 "$BUILD_ROOT/CommunicationsRegression"
 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library "$SOURCE_DIR/DynamicIsland/Communications/CommunicationModels.swift" "$SOURCE_DIR/DynamicIsland/Communications/NotificationCardPolicy.swift" "$SOURCE_DIR/tests/NotificationCardRegression.swift" -o "$BUILD_ROOT/NotificationCardRegression"
 "$BUILD_ROOT/NotificationCardRegression"

@@ -580,7 +580,28 @@ class MusicManager: ObservableObject {
                 self.coordinator.musicLiveActivityEnabled = true
             }
             self.setActiveControllerBasedOnPreference()
+            self.followBuiltInYouTubeMusicPlayer()
         }
+    }
+
+    // MARK: - NotchFlow's own YouTube Music player
+
+    /// While NotchFlow's built-in YouTube Music player is current, the Music tab
+    /// shows it and sends its controls to it.
+    @MainActor private func followBuiltInYouTubeMusicPlayer() {
+        YouTubeMusicWebPlayer.shared.playbackStatePublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] state in
+                guard let self, YouTubeMusicWebPlayer.shared.isCurrent else { return }
+                self.updateFromPlaybackState(state)
+            }
+            .store(in: &cancellables)
+    }
+
+    /// The built-in player, when it's the one the Music tab follows.
+    @MainActor private func builtInPlayer() -> YouTubeMusicWebPlayer? {
+        let player = YouTubeMusicWebPlayer.shared
+        return player.isCurrent ? player : nil
     }
 
     @MainActor func selectMediaSource(_ source: MediaControllerType) {
@@ -639,6 +660,13 @@ class MusicManager: ObservableObject {
                 .sink { [weak self] state in
                     guard let self = self,
                           self.activeController === controller else { return }
+                    let builtIn = YouTubeMusicWebPlayer.shared
+                    if builtIn.isCurrent {
+                        // Another app's music took over: the built-in player pauses and steps aside.
+                        let ownBundle = Bundle.main.bundleIdentifier ?? ""
+                        guard state.isPlaying, state.bundleIdentifier != ownBundle, !state.title.isEmpty else { return }
+                        builtIn.relinquish(pause: true)
+                    }
                     self.updateFromPlaybackState(state)
                 }
                 .store(in: &controllerCancellables)
@@ -1117,68 +1145,73 @@ class MusicManager: ObservableObject {
 
     // MARK: - Public Methods for controlling playback
     func playPause() {
-        Task {
-            await activeController?.togglePlay()
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.togglePlay(); return }
+            await self.activeController?.togglePlay()
         }
     }
 
     func play() {
-        Task {
-            await activeController?.play()
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.play(); return }
+            await self.activeController?.play()
         }
     }
 
     func pause() {
-        Task {
-            await activeController?.pause()
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.pause(); return }
+            await self.activeController?.pause()
         }
     }
 
     func toggleShuffle() {
-        Task {
-            await activeController?.toggleShuffle()
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.toggleShuffle(); return }
+            await self.activeController?.toggleShuffle()
         }
     }
 
     func toggleRepeat() {
-        Task {
-            await activeController?.toggleRepeat()
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.toggleRepeat(); return }
+            await self.activeController?.toggleRepeat()
         }
     }
     
     func togglePlay() {
-        guard let controller = activeController else { return }
         let targetState = !isPlaying
-
-        Task {
-            await MainActor.run {
-                pendingOptimisticPlayState = targetState
-                applyPlayState(targetState, animation: .smooth(duration: 0.18))
-            }
-
-            if targetState {
-                await controller.play()
-            } else {
-                await controller.pause()
+        Task { @MainActor in
+            let builtIn = self.builtInPlayer()
+            guard builtIn != nil || self.activeController != nil else { return }
+            self.pendingOptimisticPlayState = targetState
+            self.applyPlayState(targetState, animation: .smooth(duration: 0.18))
+            if let builtIn {
+                if targetState { await builtIn.play() } else { await builtIn.pause() }
+            } else if let controller = self.activeController {
+                if targetState { await controller.play() } else { await controller.pause() }
             }
         }
     }
 
     func nextTrack() {
-        Task {
-            await activeController?.nextTrack()
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.nextTrack(); return }
+            await self.activeController?.nextTrack()
         }
     }
 
     func previousTrack() {
-        Task {
-            await activeController?.previousTrack()
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.previousTrack(); return }
+            await self.activeController?.previousTrack()
         }
     }
 
     func seek(to position: TimeInterval) {
-        Task {
-            await activeController?.seek(to: position)
+        Task { @MainActor in
+            if let builtIn = self.builtInPlayer() { await builtIn.seek(to: position); return }
+            await self.activeController?.seek(to: position)
         }
     }
 

@@ -1026,6 +1026,7 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .smartTools, title: "Distraction meter", keywords: ["pomodoro", "focus", "youtube", "distraction", "off track"], highlightID: SettingsTab.smartTools.highlightID(for: "Distraction meter")),
             SettingsSearchEntry(tab: .smartTools, title: "Copy-to-action", keywords: ["clipboard", "copy", "tracking", "calendar", "directions"], highlightID: SettingsTab.smartTools.highlightID(for: "Copy-to-action")),
             SettingsSearchEntry(tab: .media, title: "Spotify search", keywords: ["spotify", "search", "connect", "client id", "api", "play"], highlightID: SettingsTab.media.highlightID(for: "Spotify search")),
+            SettingsSearchEntry(tab: .media, title: "YouTube Music player", keywords: ["youtube", "youtube music", "sign in", "play", "browser", "ytm"], highlightID: SettingsTab.media.highlightID(for: "YouTube Music player")),
             SettingsSearchEntry(tab: .media, title: "Artwork glow", keywords: ["glow", "album art", "artwork", "music"], highlightID: SettingsTab.media.highlightID(for: "Artwork glow")),
             SettingsSearchEntry(tab: .media, title: "Music first", keywords: ["music", "closed notch", "live activity", "priority", "agents", "spotify"], highlightID: SettingsTab.media.highlightID(for: "Music first")),
             SettingsSearchEntry(tab: .smartTools, title: "AI provider", keywords: ["minimax", "openai", "chatgpt", "claude", "anthropic", "gemini", "groq", "openrouter", "deepseek", "mistral", "grok", "ollama", "lm studio", "custom", "model", "api key"], highlightID: SettingsTab.smartTools.highlightID(for: "AI provider")),
@@ -2692,6 +2693,9 @@ struct Media: View {
 
     
     @ObservedObject private var musicManager = MusicManager.shared
+    @ObservedObject private var youtubePlayer = YouTubeMusicWebPlayer.shared
+    @Default(.youtubeMusicDestination) private var youtubeDestination
+    @State private var confirmYouTubeSignOut = false
 
     private var isAppleMusicActive: Bool {
         musicManager.bundleIdentifier == "com.apple.Music"
@@ -2738,6 +2742,8 @@ struct Media: View {
             if mediaController == .spotify {
                 SpotifyAuthSettingsSection()
             }
+
+            youtubeMusicSection
 
             Section {
                 SettingsToggle(key: .showStandardMediaControls, title: "Music player",
@@ -2895,6 +2901,52 @@ struct Media: View {
             }
         }
         .navigationTitle("Music")
+    }
+
+    @ViewBuilder private var youtubeMusicSection: some View {
+        Section {
+            Picker("Play songs in", selection: $youtubeDestination) {
+                ForEach(YouTubeMusicPlayerPolicy.Destination.allCases) { destination in
+                    Text(destination.title).tag(destination.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+            .settingsHighlight(id: highlightID("YouTube Music player"))
+            if youtubeDestination == YouTubeMusicPlayerPolicy.Destination.builtIn.rawValue {
+                HStack {
+                    SettingsStatus(text: youtubePlayer.isSignedIn ? "Signed in: your library, and no ads with Premium"
+                                                                  : "Not signed in: plays, with ads",
+                                   kind: youtubePlayer.isSignedIn ? .ok : .neutral)
+                    Spacer()
+                    Button("Show Player") { youtubePlayer.showWindow() }
+                    if youtubePlayer.isSignedIn {
+                        Button("Sign Out…") { confirmYouTubeSignOut = true }
+                            .settingsDestructiveButton()
+                    } else {
+                        Button("Sign In…") { youtubePlayer.signIn() }
+                            .settingsPrimaryButton()
+                    }
+                }
+                if let error = youtubePlayer.lastError {
+                    SettingsStatus(text: error, kind: .warn)
+                }
+            } else if youtubeDestination == YouTubeMusicPlayerPolicy.Destination.desktopApp.rawValue {
+                SettingsStatus(text: YouTubeMusicPlayers.shared.hasDesktopApp
+                               ? "Uses the YouTube Music app's API Server plugin. Allow NotchFlow when it asks."
+                               : "The YouTube Music app isn't installed, so songs play in NotchFlow instead.",
+                               kind: YouTubeMusicPlayers.shared.hasDesktopApp ? .neutral : .warn)
+            }
+        } header: {
+            Text("YouTube Music")
+        } footer: {
+            Text("Songs you pick in the notch's search. NotchFlow plays them itself, without browser windows, and frees the memory after 15 minutes without music.")
+        }
+        .confirmationDialog("Sign out of YouTube Music in NotchFlow?", isPresented: $confirmYouTubeSignOut) {
+            Button("Sign Out", role: .destructive) { youtubePlayer.signOut() }
+        } message: {
+            Text("Only NotchFlow's player is signed out. Your browser stays signed in.")
+        }
+        .onAppear { youtubePlayer.refreshSignInState() }
     }
 
     // Only show controller options that are available on this macOS version
