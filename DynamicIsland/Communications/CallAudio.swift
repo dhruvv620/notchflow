@@ -48,8 +48,15 @@ enum CallAudioMonitor {
     private static func processName(_ pid: Int32) -> String {
         guard pid > 0 else { return "" }
         if let name = NSRunningApplication(processIdentifier: pid)?.localizedName, !name.isEmpty { return name }
-        var buffer = [CChar](repeating: 0, count: 256)
-        return proc_name(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : ""
+        // System processes (FaceTime's audio runs in one) aren't apps: read the
+        // process name from the kernel.
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, u_int(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return "" }
+        return withUnsafeBytes(of: info.kp_proc.p_comm) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
     }
 }
 

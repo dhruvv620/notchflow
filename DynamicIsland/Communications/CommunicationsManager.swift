@@ -288,8 +288,10 @@ final class CommunicationsManager: ObservableObject {
         // button first, then fall back to the Mac's microphone.
         if (action == .mute || action == .unmute) && systemMuteCallIDs.contains(id) {
             let wanted: [CommunicationCallAction] = action == .mute ? [.mute] : [.unmute, .mute]
-            let pressedInApp = !SystemMicrophone.shared.isMuted
-                && (await callBridge.pressInCallWindow(call.app, actions: wanted)) != nil
+            var pressedInApp = false
+            if !SystemMicrophone.shared.isMuted {
+                pressedInApp = await callBridge.pressInCallWindow(call.app, actions: wanted) != nil
+            }
             if pressedInApp || SystemMicrophone.shared.setMuted(action == .mute) {
                 lastError = nil
                 if let index = calls.firstIndex(where: { $0.id == id }) {
@@ -304,8 +306,9 @@ final class CommunicationsManager: ObservableObject {
         // Calls found from microphone use: the app's End button (often hidden
         // until the pointer is over the call), else its menu.
         if action == .end && id.hasPrefix("audio:") {
-            let ended = (await callBridge.pressInCallWindow(call.app, actions: [.end])) != nil
-            if ended || (await callBridge.endViaMenu(call.app)) {
+            var ended = await callBridge.pressInCallWindow(call.app, actions: [.end]) != nil
+            if !ended { ended = await callBridge.endViaMenu(call.app) }
+            if ended {
                 lastError = nil
                 endingCalls[id] = Date().addingTimeInterval(5)
             } else {
