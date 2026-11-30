@@ -20,7 +20,21 @@ enum CommunicationsAX {
         let labels: [String]
         let isEnabled: Bool
         let actionNames: [String]
+        /// Help text (tooltip), read only in deep scans.
+        var help: String = ""
+
+        /// Every name a call control might go by: its labels, its tooltip and its
+        /// internal identifier split into words ("endCallButton" -> "end call button").
+        var callLabels: [String] {
+            var result = labels
+            if !help.isEmpty { result.append(help) }
+            let words = CallClassificationPolicy.words(fromIdentifier: identifier)
+            if !words.isEmpty { result.append(words) }
+            return result
+        }
+        var isPressable: Bool { actionNames.contains(kAXPressAction) }
     }
+
     static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
@@ -93,7 +107,10 @@ enum CommunicationsAX {
         guard let rect = rect(element) else { return false }
         return windowRects.contains { !$0.intersection(rect).isEmpty }
     }
-    static func snapshot(_ root: AXUIElement, maxDepth: Int = 8, maxNodes: Int = 220, budget: TimeInterval = 0.25) -> [Node] {
+    /// `includeHidden` also walks children that are hidden right now, such as call
+    /// controls that only appear while the pointer is over the call window.
+    static func snapshot(_ root: AXUIElement, maxDepth: Int = 8, maxNodes: Int = 220, budget: TimeInterval = 0.25,
+                         includeHidden: Bool = false) -> [Node] {
         let deadline = Date().addingTimeInterval(max(0, budget))
         var result: [Node] = []
         var pending: [(AXUIElement, Int?, Int)] = [(root, nil, 0)]
@@ -115,13 +132,16 @@ enum CommunicationsAX {
             let value = read(kAXValueAttribute)
             let labels = [title, description, value].filter { !$0.isEmpty }
             let index = result.count
-            result.append(Node(element: element, parentIndex: parent, role: role, subrole: subrole,
-                               identifier: identifier, title: title, description: description,
-                               attributedDescription: attributedDescription, value: value, labels: labels,
-                               isEnabled: Date() < deadline && enabled(element),
-                               actionNames: Date() < deadline ? actions(element) : []))
+            var node = Node(element: element, parentIndex: parent, role: role, subrole: subrole,
+                            identifier: identifier, title: title, description: description,
+                            attributedDescription: attributedDescription, value: value, labels: labels,
+                            isEnabled: Date() < deadline && enabled(element),
+                            actionNames: Date() < deadline ? actions(element) : [])
+            if includeHidden { node.help = read(kAXHelpAttribute) }
+            result.append(node)
             guard depth < maxDepth, Date() < deadline else { continue }
-            for child in children(element).prefix(maxNodes - result.count).reversed() {
+            let kids = includeHidden ? elements(element, kAXChildrenAttribute) : children(element)
+            for child in kids.prefix(maxNodes - result.count).reversed() {
                 pending.append((child, index, depth + 1))
             }
         }

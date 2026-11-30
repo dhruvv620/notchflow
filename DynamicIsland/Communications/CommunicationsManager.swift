@@ -148,7 +148,7 @@ final class CommunicationsManager: ObservableObject {
             return
         }
         async let observedNotifications = notificationBridge.scan(allowedApps: notificationApps)
-        async let observedCalls = callBridge.scan(allowedApps: callApps)
+        async let observedCalls = callBridge.scan(allowedApps: callApps, deepApps: Set(audioApps))
         let (notificationScan, observed) = await (observedNotifications, observedCalls)
         refreshAccess()
         guard enabled, version == generation, !Task.isCancelled else { return }
@@ -284,9 +284,13 @@ final class CommunicationsManager: ObservableObject {
         guard call.actions.contains(action) else { return }
         pendingCallActionIDs.insert(id)
         defer { pendingCallActionIDs.remove(id) }
-        // The Mac's microphone, for calls whose own mute button can't be pressed.
+        // Calls whose controls weren't read: press the app's own (often hidden)
+        // button first, then fall back to the Mac's microphone.
         if (action == .mute || action == .unmute) && systemMuteCallIDs.contains(id) {
-            if SystemMicrophone.shared.setMuted(action == .mute) {
+            let wanted: [CommunicationCallAction] = action == .mute ? [.mute] : [.unmute, .mute]
+            let pressedInApp = !SystemMicrophone.shared.isMuted
+                && (await callBridge.pressInCallWindow(call.app, actions: wanted)) != nil
+            if pressedInApp || SystemMicrophone.shared.setMuted(action == .mute) {
                 lastError = nil
                 if let index = calls.firstIndex(where: { $0.id == id }) {
                     calls[index].actions.remove(action)
@@ -297,13 +301,15 @@ final class CommunicationsManager: ObservableObject {
             }
             return
         }
-        // Calls found from microphone use end through the app's menu.
+        // Calls found from microphone use: the app's End button (often hidden
+        // until the pointer is over the call), else its menu.
         if action == .end && id.hasPrefix("audio:") {
-            if await callBridge.endViaMenu(call.app) {
+            let ended = (await callBridge.pressInCallWindow(call.app, actions: [.end])) != nil
+            if ended || (await callBridge.endViaMenu(call.app)) {
                 lastError = nil
                 endingCalls[id] = Date().addingTimeInterval(5)
             } else {
-                lastError = "Couldn't end it from here. Open \(call.app.title) to hang up."
+                lastError = "Couldn't find \(call.app.title)'s End button. Open it to hang up, and send the report from Settings › Notifications & Calls."
             }
             return
         }

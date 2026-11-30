@@ -49,6 +49,16 @@ struct CommunicationsRegression {
         let ringing = CallClassificationPolicy.classify(app: .whatsapp, context: "Incoming voice call", controls: [control("Accept"), control("Decline")])
         try check(ringing?.phase == .incoming, "A ringing WhatsApp call was not recognized")
 
+        // Controls known only by their internal names.
+        try check(CallClassificationPolicy.words(fromIdentifier: "endCallButton") == "end call button"
+                  && CallClassificationPolicy.words(fromIdentifier: "call_end_btn") == "call end btn", "Identifier not split into words")
+        try check(CallClassificationPolicy.action(for: "end call button", app: .whatsapp, callContext: true) == .end
+                  && CallClassificationPolicy.action(for: "Mute Button", app: .faceTime, callContext: true) == .mute,
+                  "Controls named by identifier not recognized")
+        let hidden = CallClassificationPolicy.classify(app: .whatsapp, context: "Mom - WhatsApp video call",
+                                                       controls: [control("end call button"), control("mute button")])
+        try check(hidden?.phase == .active && hidden?.actions[.end] == 0, "A WhatsApp video call window was not recognized")
+
         // Calls found from microphone use: input and output both running.
         func process(_ bundle: String, _ name: String, input: Bool = true, output: Bool = true) -> CallAudioPolicy.Process {
             .init(pid: 1, bundleID: bundle, name: name, input: input, output: output)

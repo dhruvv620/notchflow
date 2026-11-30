@@ -19,6 +19,8 @@ final class NativeCallBridge: @unchecked Sendable {
         let scope: AXUIElement
         let window: AXUIElement
         let capturedAt: Date
+        /// Found by a deep scan (hidden controls included); presses rescan the same way.
+        let deep: Bool
     }
     private struct Candidate {
         let source: CommunicationApp
@@ -33,7 +35,10 @@ final class NativeCallBridge: @unchecked Sendable {
     private var firstSeen: [String: (first: Date, latest: Date)] = [:]
     private var rotation = 0
 
-    func scan(allowedApps: Set<CommunicationApp>) async -> [CommunicationCall] {
+    /// `deepApps`: apps known to be in a call (from their audio). Their windows are
+    /// read in full, including controls that only show while the pointer is over
+    /// the call window. Other apps get the light scan that catches ringing calls.
+    func scan(allowedApps: Set<CommunicationApp>, deepApps: Set<CommunicationApp> = []) async -> [CommunicationCall] {
         guard !allowedApps.isEmpty, AXIsProcessTrusted() else { await stop(); return [] }
         let processes: [ProcessInfo] = await MainActor.run {
             NSWorkspace.shared.runningApplications.compactMap { app in
@@ -47,7 +52,7 @@ final class NativeCallBridge: @unchecked Sendable {
             }
         }
         return await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.collect(processes, allowed: allowedApps)) }
+            queue.async { continuation.resume(returning: self.collect(processes, allowed: allowedApps, deep: deepApps)) }
         }
     }
 
@@ -77,8 +82,10 @@ final class NativeCallBridge: @unchecked Sendable {
                       Date().timeIntervalSince(current.capturedAt) <= 4 else {
                     continuation.resume(throwing: CommunicationActionError.expired); return
                 }
-                let nodes = CommunicationsAX.snapshot(current.scope, maxNodes: 160, budget: 0.2)
-                let controlIndices = Self.controlIndices(nodes)
+                let nodes = current.deep
+                    ? CommunicationsAX.snapshot(current.scope, maxDepth: 16, maxNodes: 700, budget: 0.5, includeHidden: true)
+                    : CommunicationsAX.snapshot(current.scope, maxNodes: 160, budget: 0.2)
+                let controlIndices = Self.controlIndices(nodes, deep: current.deep)
                 let controls = controlIndices.map { Self.control(nodes[$0]) }
                 let context = nodes.flatMap(\.labels).joined(separator: " ")
                 let liveSource = Self.contextSource(Self.source(for: current.bundle), context: context, nodes: nodes)
@@ -116,6 +123,35 @@ final class NativeCallBridge: @unchecked Sendable {
                     }
                 }
                 continuation.resume(returning: false)
+            }
+        }
+    }
+
+    /// Presses a call control in the app's windows, hidden ones included: the
+    /// first control whose name means one of `actions`. Returns the one pressed.
+    func pressInCallWindow(_ app: CommunicationApp, actions: [CommunicationCallAction]) async -> CommunicationCallAction? {
+        guard AXIsProcessTrusted() else { return nil }
+        let pids = await MainActor.run { Self.pids(for: app) }
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                for pid in pids {
+                    let root = AXUIElementCreateApplication(pid)
+                    AXUIElementSetMessagingTimeout(root, 0.1)
+                    for window in CommunicationsAX.elements(root, kAXWindowsAttribute).prefix(6) {
+                        let nodes = CommunicationsAX.snapshot(window, maxDepth: 16, maxNodes: 700, budget: 0.6, includeHidden: true)
+                        for wanted in actions {
+                            for node in nodes where Self.isControl(node, deep: true) && node.isEnabled && node.isPressable {
+                                let found = node.callLabels.contains {
+                                    CallClassificationPolicy.action(for: $0, app: app, callContext: true) == wanted
+                                }
+                                if found, AXUIElementPerformAction(node.element, kAXPressAction as CFString) == .success {
+                                    continuation.resume(returning: wanted); return
+                                }
+                            }
+                        }
+                    }
+                }
+                continuation.resume(returning: nil)
             }
         }
     }
@@ -170,9 +206,10 @@ final class NativeCallBridge: @unchecked Sendable {
                         let windows = CommunicationsAX.elements(root, kAXWindowsAttribute)
                         out.append("  windows: \(windows.count)")
                         for (index, window) in windows.prefix(4).enumerated() {
-                            let nodes = CommunicationsAX.snapshot(window, maxDepth: 9, maxNodes: 220, budget: 0.4)
-                            let buttons = nodes.filter { Self.isControl($0) }.map { node in
-                                "\(node.labels.isEmpty ? "(no label)" : node.labels.joined(separator: " / "))\(node.isEnabled ? "" : " [off]")"
+                            let nodes = CommunicationsAX.snapshot(window, maxDepth: 16, maxNodes: 700, budget: 0.8, includeHidden: true)
+                            let buttons = nodes.filter { Self.isControl($0, deep: true) }.map { node in
+                                let names = node.callLabels
+                                return "\(node.role)\(node.subrole.isEmpty ? "" : "/\(node.subrole)"): \(names.isEmpty ? "(no label)" : names.joined(separator: " / "))\(node.isEnabled ? "" : " [off]")"
                             }
                             out.append("  window \(index + 1) buttons: \(buttons.prefix(40).joined(separator: " | "))")
                         }
@@ -195,9 +232,10 @@ final class NativeCallBridge: @unchecked Sendable {
         }
     }
 
-    private func collect(_ processes: [ProcessInfo], allowed: Set<CommunicationApp>) -> [CommunicationCall] {
+    private func collect(_ processes: [ProcessInfo], allowed: Set<CommunicationApp>,
+                         deep deepApps: Set<CommunicationApp>) -> [CommunicationCall] {
         let now = Date()
-        let deadline = now.addingTimeInterval(1.2)
+        let deadline = now.addingTimeInterval(deepApps.isEmpty ? 1.2 : 2.0)
         var next: [String: Record] = [:]
         let notifications = processes.filter { $0.source == nil }
         let apps = processes.filter { $0.source != nil }
@@ -210,14 +248,17 @@ final class NativeCallBridge: @unchecked Sendable {
         for process in notifications + rotated where Date() < deadline {
             let root = AXUIElementCreateApplication(process.pid)
             AXUIElementSetMessagingTimeout(root, 0.05)
+            let deep = process.source.map { deepApps.contains($0) || ($0 == .faceTime && deepApps.contains(.phone)) } ?? false
             let visibleRects = CommunicationsAX.onScreenWindowRects(pid: process.pid)
             if process.source == nil && visibleRects.isEmpty { continue }
             let windows = CommunicationsAX.elements(root, kAXWindowsAttribute)
             for window in windows.prefix(6) where Date() < deadline {
                 let minimized = process.source != nil && CommunicationsAX.boolean(window, kAXMinimizedAttribute) == true
                 guard minimized || CommunicationsAX.isOnScreen(window, windowRects: visibleRects) else { continue }
-                let budget = min(0.22, max(0, deadline.timeIntervalSinceNow))
-                let nodes = CommunicationsAX.snapshot(window, maxDepth: 9, maxNodes: 220, budget: budget)
+                let budget = min(deep ? 0.6 : 0.22, max(0, deadline.timeIntervalSinceNow))
+                let nodes = deep
+                    ? CommunicationsAX.snapshot(window, maxDepth: 16, maxNodes: 700, budget: budget, includeHidden: true)
+                    : CommunicationsAX.snapshot(window, maxDepth: 9, maxNodes: 220, budget: budget)
                 guard !nodes.isEmpty else { continue }
                 var candidates: [Candidate] = []
                 for index in nodes.indices where [kAXWindowRole, kAXGroupRole, kAXSheetRole, "AXDialog"].contains(nodes[index].role) {
@@ -226,7 +267,7 @@ final class NativeCallBridge: @unchecked Sendable {
                     let context = indices.flatMap { nodes[$0].labels }.joined(separator: " ")
                     guard let source = Self.contextSource(process.source, context: context, nodes: indices.map { nodes[$0] }),
                           allowed.contains(source) else { continue }
-                    let controls = indices.filter { Self.isControl(nodes[$0]) }
+                    let controls = indices.filter { Self.isControl(nodes[$0], deep: deep) }
                     let descriptors = controls.map { Self.control(nodes[$0]) }
                     guard let match = CallClassificationPolicy.classify(app: source, context: context, controls: descriptors),
                           (minimized || CommunicationsAX.isOnScreen(nodes[index].element, windowRects: visibleRects)) else { continue }
@@ -248,7 +289,8 @@ final class NativeCallBridge: @unchecked Sendable {
                     actions.insert(.open)
                     let call = CommunicationCall(id: id, app: candidate.source, caller: caller, phase: candidate.match.phase,
                                                  connectedAt: nil, observedAt: first, actions: actions)
-                    next[id] = Record(call: call, pid: process.pid, bundle: process.bundle, scope: scope.element, window: window, capturedAt: now)
+                    next[id] = Record(call: call, pid: process.pid, bundle: process.bundle, scope: scope.element, window: window,
+                                      capturedAt: now, deep: deep)
                 }
             }
         }
@@ -317,12 +359,19 @@ final class NativeCallBridge: @unchecked Sendable {
         if labels.contains("zoom") || labels.contains("zoom workplace") { sources.insert(.zoom) }
         return sources.count == 1 ? sources.first : nil
     }
-    private static func isControl(_ node: CommunicationsAX.Node) -> Bool {
-        [kAXButtonRole, kAXCheckBoxRole, "AXToggleButton"].contains(node.role)
+    /// A button, or (in a deep scan) anything pressable: some call apps draw their
+    /// buttons as plain pressable groups or images.
+    private static func isControl(_ node: CommunicationsAX.Node, deep: Bool = false) -> Bool {
+        if [kAXButtonRole, kAXCheckBoxRole, "AXToggleButton"].contains(node.role) { return true }
+        guard deep, node.isPressable else { return false }
+        return ![kAXWindowRole, kAXApplicationRole, kAXMenuBarRole, kAXMenuBarItemRole, kAXMenuItemRole,
+                 kAXTextFieldRole, kAXTextAreaRole, "AXLink"].contains(node.role)
     }
-    private static func controlIndices(_ nodes: [CommunicationsAX.Node]) -> [Int] { nodes.indices.filter { isControl(nodes[$0]) } }
+    private static func controlIndices(_ nodes: [CommunicationsAX.Node], deep: Bool = false) -> [Int] {
+        nodes.indices.filter { isControl(nodes[$0], deep: deep) }
+    }
     private static func control(_ node: CommunicationsAX.Node) -> CallClassificationPolicy.Control {
-        .init(labels: node.labels, enabled: node.isEnabled, pressable: node.actionNames.contains(kAXPressAction))
+        .init(labels: node.callLabels, enabled: node.isEnabled, pressable: node.isPressable)
     }
     private static func descendants(of ancestor: Int, nodes: [CommunicationsAX.Node]) -> [Int] {
         nodes.indices.filter { index in

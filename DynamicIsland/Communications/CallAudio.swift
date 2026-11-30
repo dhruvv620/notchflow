@@ -60,8 +60,8 @@ enum CallAudioMonitor {
 final class SystemMicrophone: ObservableObject {
     static let shared = SystemMicrophone()
     @Published private(set) var isMuted = false
-    /// The input volume before NotchFlow muted it (volume fallback only).
-    private var savedVolume: Float32?
+    /// Each channel's input volume before NotchFlow muted it (volume fallback only).
+    private var savedVolumes: [AudioObjectPropertyElement: Float32] = [:]
     private var mutedByUs = false
 
     private init() { isMuted = readMuted() }
@@ -72,20 +72,25 @@ final class SystemMicrophone: ObservableObject {
     func setMuted(_ muted: Bool) -> Bool {
         guard let device = Self.defaultInput() else { return false }
         var ok = false
-        if Self.settable(device, kAudioDevicePropertyMute) {
+        // The mute switch, on the device or on each channel.
+        for element in Self.elements(device, kAudioDevicePropertyMute) where Self.settable(device, kAudioDevicePropertyMute, element) {
             var value: UInt32 = muted ? 1 : 0
-            ok = Self.set(device, kAudioDevicePropertyMute, &value)
+            if Self.set(device, kAudioDevicePropertyMute, element, &value) { ok = true }
         }
-        if !ok, Self.settable(device, kAudioDevicePropertyVolumeScalar) {
-            if muted {
-                if savedVolume == nil { savedVolume = Self.volume(device) ?? 1 }
-                var zero: Float32 = 0
-                ok = Self.set(device, kAudioDevicePropertyVolumeScalar, &zero)
-            } else {
-                var restored = savedVolume ?? 1
-                ok = Self.set(device, kAudioDevicePropertyVolumeScalar, &restored)
-                if ok { savedVolume = nil }
+        // Otherwise the input volume: zero, and back to what it was.
+        if !ok {
+            for element in Self.elements(device, kAudioDevicePropertyVolumeScalar)
+            where Self.settable(device, kAudioDevicePropertyVolumeScalar, element) {
+                if muted {
+                    if savedVolumes[element] == nil { savedVolumes[element] = Self.volume(device, element) ?? 1 }
+                    var zero: Float32 = 0
+                    if Self.set(device, kAudioDevicePropertyVolumeScalar, element, &zero) { ok = true }
+                } else {
+                    var restored = savedVolumes[element] ?? 1
+                    if Self.set(device, kAudioDevicePropertyVolumeScalar, element, &restored) { ok = true }
+                }
             }
+            if ok && !muted { savedVolumes = [:] }
         }
         if ok { mutedByUs = muted }
         isMuted = readMuted()
@@ -100,8 +105,22 @@ final class SystemMicrophone: ObservableObject {
 
     private func readMuted() -> Bool {
         guard let device = Self.defaultInput() else { return false }
-        if let mute: UInt32 = Self.get(device, kAudioDevicePropertyMute), mute == 1 { return true }
-        return savedVolume != nil && (Self.volume(device) ?? 1) < 0.01
+        for element in Self.elements(device, kAudioDevicePropertyMute) {
+            if let mute: UInt32 = Self.get(device, kAudioDevicePropertyMute, element), mute == 1 { return true }
+        }
+        guard !savedVolumes.isEmpty else { return false }
+        return Self.elements(device, kAudioDevicePropertyVolumeScalar).allSatisfy { (Self.volume(device, $0) ?? 1) < 0.01 }
+    }
+
+    /// The main element and each input channel that has the property.
+    private static func elements(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> [AudioObjectPropertyElement] {
+        var found: [AudioObjectPropertyElement] = []
+        for element in AudioObjectPropertyElement(0)...AudioObjectPropertyElement(8) {
+            var address = inputAddress(selector, element)
+            if AudioObjectHasProperty(device, &address) { found.append(element) }
+        }
+        // A main control covers every channel; use it alone when there is one.
+        return found.contains(kAudioObjectPropertyElementMain) ? [kAudioObjectPropertyElementMain] : found
     }
 
     private static func defaultInput() -> AudioDeviceID? {
@@ -115,36 +134,39 @@ final class SystemMicrophone: ObservableObject {
         return device
     }
 
-    private static func inputAddress(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeInput,
-                                   mElement: kAudioObjectPropertyElementMain)
+    private static func inputAddress(_ selector: AudioObjectPropertySelector,
+                                     _ element: AudioObjectPropertyElement = kAudioObjectPropertyElementMain) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeInput, mElement: element)
     }
 
-    private static func settable(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> Bool {
-        var address = inputAddress(selector)
+    private static func settable(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector,
+                                 _ element: AudioObjectPropertyElement) -> Bool {
+        var address = inputAddress(selector, element)
         guard AudioObjectHasProperty(device, &address) else { return false }
         var settable: DarwinBoolean = false
         return AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable.boolValue
     }
 
-    private static func get<T>(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector) -> T? where T: BinaryInteger {
-        var address = inputAddress(selector)
+    private static func get<T>(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector,
+                               _ element: AudioObjectPropertyElement) -> T? where T: BinaryInteger {
+        var address = inputAddress(selector, element)
         guard AudioObjectHasProperty(device, &address) else { return nil }
         var value: T = 0
         var size = UInt32(MemoryLayout<T>.size)
         return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value : nil
     }
 
-    private static func volume(_ device: AudioDeviceID) -> Float32? {
-        var address = inputAddress(kAudioDevicePropertyVolumeScalar)
+    private static func volume(_ device: AudioDeviceID, _ element: AudioObjectPropertyElement) -> Float32? {
+        var address = inputAddress(kAudioDevicePropertyVolumeScalar, element)
         guard AudioObjectHasProperty(device, &address) else { return nil }
         var value: Float32 = 0
         var size = UInt32(MemoryLayout<Float32>.size)
         return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value : nil
     }
 
-    private static func set<T>(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector, _ value: inout T) -> Bool {
-        var address = inputAddress(selector)
+    private static func set<T>(_ device: AudioDeviceID, _ selector: AudioObjectPropertySelector,
+                               _ element: AudioObjectPropertyElement, _ value: inout T) -> Bool {
+        var address = inputAddress(selector, element)
         let size = UInt32(MemoryLayout<T>.size)
         return AudioObjectSetPropertyData(device, &address, 0, nil, size, &value) == noErr
     }

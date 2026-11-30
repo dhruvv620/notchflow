@@ -22,7 +22,8 @@ enum CallClassificationPolicy {
     /// versions ("End", "End Call", "Hang Up", "Leave"), so this matches words,
     /// not exact strings. "End meeting for all" is never a plain hang-up.
     static func action(for label: String, app: CommunicationApp, callContext: Bool) -> CommunicationCallAction? {
-        let text = normalized(label)
+        var text = normalized(label)
+        for suffix in [" button", " btn", " control"] where text.hasSuffix(suffix) { text = String(text.dropLast(suffix.count)) }
         guard !text.isEmpty, text.count <= 40 else { return nil }
         if text.contains("for all") || text.contains("for everyone") { return nil }
         if ["answer", "answer call", "accept call", "accept audio call", "accept video call", "pick up"].contains(text)
@@ -40,6 +41,22 @@ enum CallClassificationPolicy {
             return .toggleVideo
         }
         return nil
+    }
+
+    /// A control's internal identifier as words: "endCallButton", "call_end_btn",
+    /// "MuteButton" -> "end call button", "call end btn", "mute button".
+    static func words(fromIdentifier identifier: String) -> String {
+        guard !identifier.isEmpty, identifier.count <= 60, !identifier.contains(" ") else { return "" }
+        var out = ""
+        var previous: Character?
+        for character in identifier {
+            if character == "_" || character == "-" || character == "." { out.append(" ") }
+            else if character.isUppercase, let previous, previous.isLowercase { out.append(" "); out.append(character) }
+            else { out.append(character) }
+            previous = character
+        }
+        let text = out.lowercased().trimmingCharacters(in: .whitespaces)
+        return text.rangeOfCharacter(from: .letters) == nil ? "" : text
     }
 
     static func classify(app: CommunicationApp, context: String, controls: [Control]) -> Match? {
