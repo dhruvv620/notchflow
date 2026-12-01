@@ -22,6 +22,12 @@ struct YouTubeMusicPlayerRegression {
         try check(P.watchURL(videoID: "a&b=c") == nil && P.watchURL(videoID: "") == nil, "Unsafe video id accepted")
         try check(P.script(for: .seek(42)).contains("currentTime = 42.0") && P.script(for: .seek(.nan)).contains("currentTime = 0.0"), "Seek script wrong")
         try check(P.script(for: .next).contains(".next-button"), "Next doesn't press the page's button")
+        try check(P.searchQuery(title: "Tum Tak", artist: "A.R. Rahman, Javed Ali, Kirti Sagathia & Pooja AV") == "Tum Tak A.R. Rahman",
+                  "Search query kept the whole credit list")
+        try check(P.searchQuery(title: "Levitating (feat. DaBaby)", artist: "Dua Lipa") == "Levitating Dua Lipa", "Featuring not trimmed from the title")
+        try check(P.searchURL(query: "Tum Tak A.R. Rahman")?.absoluteString == "https://music.youtube.com/search?q=Tum%20Tak%20A.R.%20Rahman",
+                  "Search URL wrong")
+        try check(P.firstSongScript.contains("ytmusic-shelf-renderer") && P.firstSongScript.contains("return ''"), "Song picker script incomplete")
         print("YouTube Music player checks passed")
     }
 }

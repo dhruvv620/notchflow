@@ -131,6 +131,13 @@ final class MusicSearchService: ObservableObject {
                         ? "Couldn't find the exact track: opened Spotify's search, behind this."
                         : "Couldn't find the exact track: opened Spotify's search. Connect Spotify in Settings › Music for exact results."
                 }
+            case .youtubeMusic where YouTubeMusicPlayers.shared.usesBuiltInPlayer:
+                // NotchFlow's own player finds the song on YouTube Music itself and plays it.
+                message = "Finding \(result.title) on YouTube Music…"
+                switch await YouTubeMusicPlayers.shared.playBestMatch(title: result.title, artist: result.artist) {
+                case .builtIn: message = "Playing \(result.title)."
+                default: message = "Couldn't find it by itself: pick it in the YouTube Music window."
+                }
             case .youtubeMusic:
                 // The exact song, without a new tab: in the YouTube Music app, else in one
                 // YouTube Music window of your browser kept out of sight and reused.
@@ -168,6 +175,9 @@ final class MusicSearchService: ObservableObject {
                     return
                 case .browser(let name):
                     message = "Playing \(result.title) on YouTube Music, in \(name) out of sight."
+                    return
+                case .needsPick:
+                    message = "Couldn't match the exact song: pick it in YouTube Music."
                     return
                 case .needsPermission(let name):
                     message = "Allow NotchFlow to control \(name): System Settings › Privacy & Security › Automation."

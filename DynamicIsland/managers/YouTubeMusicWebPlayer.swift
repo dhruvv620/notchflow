@@ -55,6 +55,31 @@ final class YouTubeMusicWebPlayer: NSObject, ObservableObject {
         return true
     }
 
+    /// Plays the best match for a song: searches YouTube Music in the hidden
+    /// player and plays the first song it finds. Returns false when nothing
+    /// was found (then the search is shown so you can pick).
+    func playBestMatch(title: String, artist: String) async -> Bool {
+        let query = YouTubeMusicPlayerPolicy.searchQuery(title: title, artist: artist)
+        guard let url = YouTubeMusicPlayerPolicy.searchURL(query: query) else { return false }
+        let view = ensureWebView()
+        lastError = nil
+        pendingAutoplay = false
+        becomeCurrent()
+        view.load(URLRequest(url: url))
+        // Wait for the search page, then read its first song.
+        for _ in 0..<50 {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if !view.isLoading { break }
+        }
+        let found = try? await view.callAsyncJavaScript(YouTubeMusicPlayerPolicy.firstSongScript,
+                                                       arguments: [:], in: nil, contentWorld: .page)
+        guard let videoID = found as? String, !videoID.isEmpty else {
+            showWindow()
+            return false
+        }
+        return play(videoID: videoID)
+    }
+
     /// Shows YouTube Music's search for a song that couldn't be matched, in the visible window.
     func showSearch(_ url: URL) {
         let view = ensureWebView()

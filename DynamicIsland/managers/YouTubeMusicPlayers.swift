@@ -22,6 +22,8 @@ final class YouTubeMusicPlayers {
         case builtIn
         case app
         case browser(String)
+        /// No song found: YouTube Music's search is shown to pick from.
+        case needsPick
         /// macOS didn't let NotchFlow control that browser (Automation).
         case needsPermission(String)
         case failed
@@ -54,6 +56,21 @@ final class YouTubeMusicPlayers {
             guard let url = MusicSearchPolicy.youtubeMusicWatchURL(videoID: videoID) else { return .failed }
             return await load(url, reveal: false)
         }
+    }
+
+    /// Whether songs play in NotchFlow's own player (which finds songs itself).
+    var usesBuiltInPlayer: Bool {
+        switch destination {
+        case .builtIn: return true
+        case .desktopApp: return !hasDesktopApp
+        case .browser: return false
+        }
+    }
+
+    /// Finds and plays a song by name in the built-in player (YouTube Music's own
+    /// search, so it finds songs other services miss).
+    func playBestMatch(title: String, artist: String) async -> Outcome {
+        await YouTubeMusicWebPlayer.shared.playBestMatch(title: title, artist: artist) ? .builtIn : .needsPick
     }
 
     /// The song couldn't be matched: YouTube Music's search for it, shown so you can pick.

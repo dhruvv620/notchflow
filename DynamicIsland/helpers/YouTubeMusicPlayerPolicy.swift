@@ -99,6 +99,51 @@ enum YouTubeMusicPlayerPolicy {
         return URL(string: "https://music.youtube.com/watch?v=\(videoID)")
     }
 
+    /// What to search YouTube Music for: the title and the first artist
+    /// ("A.R. Rahman, Javed Ali & Pooja AV" -> "A.R. Rahman"), so long credit
+    /// lists don't drown the match.
+    static func searchQuery(title: String, artist: String) -> String {
+        var first = artist
+        for separator in [",", " & ", " and ", " feat", " ft.", " x ", " · "] {
+            if let range = first.range(of: separator, options: .caseInsensitive) { first = String(first[..<range.lowerBound]) }
+        }
+        let cleanTitle = title.replacingOccurrences(of: #"\s*\((feat|ft|from|with)[^)]*\)"#, with: "",
+                                                   options: [.regularExpression, .caseInsensitive])
+        return "\(cleanTitle) \(first)".trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func searchURL(query: String) -> URL? {
+        var components = URLComponents(string: "https://music.youtube.com/search")
+        components?.queryItems = [URLQueryItem(name: "q", value: query)]
+        return components?.url
+    }
+
+    /// On a YouTube Music search page: the first song's video id, from the
+    /// "Songs" results first, then the top result, then any result (waits up
+    /// to ~12 s for them to appear). Runs with callAsyncJavaScript.
+    static let firstSongScript = #"""
+    function idFrom(a) {
+      try { return new URL(a.getAttribute('href'), location.href).searchParams.get('v') || ''; } catch (e) { return ''; }
+    }
+    var deadline = Date.now() + 12000;
+    while (Date.now() < deadline) {
+      var shelves = document.querySelectorAll('ytmusic-shelf-renderer');
+      for (var i = 0; i < shelves.length; i++) {
+        var heading = shelves[i].querySelector('.title, h2');
+        if (heading && /^\s*songs\s*$/i.test(heading.textContent || '')) {
+          var song = shelves[i].querySelector('a[href*="watch?v="]');
+          if (song && idFrom(song)) { return idFrom(song); }
+        }
+      }
+      var top = document.querySelector('ytmusic-card-shelf-renderer a[href*="watch?v="]');
+      if (top && idFrom(top)) { return idFrom(top); }
+      var any = document.querySelector('ytmusic-section-list-renderer a[href*="watch?v="]');
+      if (any && idFrom(any)) { return idFrom(any); }
+      await new Promise(function (resolve) { setTimeout(resolve, 300); });
+    }
+    return '';
+    """#
+
     static let signInURL = URL(string: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F")!
 
     /// Safari's own user agent, so YouTube Music serves its full site and Google allows signing in.
