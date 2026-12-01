@@ -604,6 +604,7 @@ struct NotchHomeView: View {
     @Default(.musicLyricsExpanded) private var lyricsExpanded
     @Default(.enableLyrics) private var lyricsEnabled
     @ObservedObject private var search = MusicSearchService.shared
+    @ObservedObject private var recognizer = SongRecognizer.shared
     let albumArtNamespace: Namespace.ID
 
     /// Whether the music player should actively display (enabled AND has real content).
@@ -627,7 +628,10 @@ struct NotchHomeView: View {
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     nowPlayingHeader
-                    if search.isOpen {
+                    if recognizer.isActive {
+                        SongRecognitionCard()
+                            .transition(.opacity)
+                    } else if search.isOpen {
                         MusicSearchPanel()
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                             .transition(.opacity)
@@ -680,6 +684,7 @@ struct NotchHomeView: View {
             }
             .buttonStyle(.plain)
             .help(search.isOpen ? "Close search" : "Search songs to play")
+            SongRecognitionButton()
             MediaSourcePicker()
         }
         .frame(height: 14)

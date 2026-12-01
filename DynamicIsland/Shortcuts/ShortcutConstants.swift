@@ -32,6 +32,8 @@ extension KeyboardShortcuts.Name {
     static let toggleSneakPeek = Self("toggleSneakPeek", default: .init(.h, modifiers: [.command, .shift]))
     static let toggleNotchOpen = Self("toggleNotchOpen", default: .init(.i, modifiers: [.command, .shift]))
     static let toggleTerminalTab = Self("toggleTerminalTab", default: .init(.backtick, modifiers: [.control]))
+    /// "What's this song?": opens the Music tab and listens.
+    static let recognizeSong = Self("recognizeSong")
     static let startDemoTimer = Self("startDemoTimer", default: .init(.t, modifiers: [.command, .shift]))
     static let stashFrontWindow = Self("stashFrontWindow", default: .init(.s, modifiers: [.control, .option]))
     /// Hold to see the Glance board, let go to hide it (tap to keep it open).

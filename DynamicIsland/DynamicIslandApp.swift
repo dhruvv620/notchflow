@@ -1440,6 +1440,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             ColorPickerPanelManager.shared.toggleColorPickerPanel()
         }
 
+        KeyboardShortcuts.onKeyDown(for: .recognizeSong) { [weak self] in
+            guard let self, Defaults[.enableShortcuts] else { return }
+            closeNotchWorkItem?.cancel()
+            closeNotchWorkItem = nil
+            if vm.notchState == .closed { vm.open() }
+            coordinator.currentView = .home
+            SongRecognizer.shared.start()
+        }
+
         KeyboardShortcuts.onKeyDown(for: .toggleTerminalTab) { [weak self] in
             guard let self else { return }
             guard Defaults[.enableShortcuts], Defaults[.enableTerminalFeature] else { return }

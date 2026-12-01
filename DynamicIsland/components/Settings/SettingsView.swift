@@ -1026,6 +1026,7 @@ struct SettingsView: View {
             SettingsSearchEntry(tab: .smartTools, title: "Distraction meter", keywords: ["pomodoro", "focus", "youtube", "distraction", "off track"], highlightID: SettingsTab.smartTools.highlightID(for: "Distraction meter")),
             SettingsSearchEntry(tab: .smartTools, title: "Copy-to-action", keywords: ["clipboard", "copy", "tracking", "calendar", "directions"], highlightID: SettingsTab.smartTools.highlightID(for: "Copy-to-action")),
             SettingsSearchEntry(tab: .media, title: "Spotify search", keywords: ["spotify", "search", "connect", "client id", "api", "play"], highlightID: SettingsTab.media.highlightID(for: "Spotify search")),
+            SettingsSearchEntry(tab: .media, title: "What's this song?", keywords: ["shazam", "recognize", "identify song", "song name", "music recognition"], highlightID: SettingsTab.media.highlightID(for: "What's this song?")),
             SettingsSearchEntry(tab: .media, title: "YouTube Music player", keywords: ["youtube", "youtube music", "sign in", "play", "browser", "ytm"], highlightID: SettingsTab.media.highlightID(for: "YouTube Music player")),
             SettingsSearchEntry(tab: .media, title: "Artwork glow", keywords: ["glow", "album art", "artwork", "music"], highlightID: SettingsTab.media.highlightID(for: "Artwork glow")),
             SettingsSearchEntry(tab: .media, title: "Music first", keywords: ["music", "closed notch", "live activity", "priority", "agents", "spotify"], highlightID: SettingsTab.media.highlightID(for: "Music first")),
@@ -2696,6 +2697,9 @@ struct Media: View {
     @ObservedObject private var youtubePlayer = YouTubeMusicWebPlayer.shared
     @Default(.youtubeMusicDestination) private var youtubeDestination
     @State private var confirmYouTubeSignOut = false
+    @ObservedObject private var songRecognizer = SongRecognizer.shared
+    @Default(.songRecognitionSource) private var songRecognitionSource
+    @State private var confirmClearSongs = false
 
     private var isAppleMusicActive: Bool {
         musicManager.bundleIdentifier == "com.apple.Music"
@@ -2744,6 +2748,8 @@ struct Media: View {
             }
 
             youtubeMusicSection
+
+            songRecognitionSection
 
             Section {
                 SettingsToggle(key: .showStandardMediaControls, title: "Music player",
@@ -2901,6 +2907,31 @@ struct Media: View {
             }
         }
         .navigationTitle("Music")
+    }
+
+    @ViewBuilder private var songRecognitionSection: some View {
+        Section {
+            Picker("Listen to", selection: $songRecognitionSource) {
+                ForEach(SongRecognitionPolicy.Source.allCases) { source in
+                    Text(source.title).tag(source.rawValue)
+                }
+            }
+            .settingsHighlight(id: highlightID("What's this song?"))
+            HStack {
+                SettingsRowLabel(title: "Recent finds", detail: "\(songRecognizer.history.count) songs, newest first, in the Music tab.")
+                Spacer()
+                Button("Clear…") { confirmClearSongs = true }
+                    .settingsDestructiveButton()
+                    .disabled(songRecognizer.history.isEmpty)
+            }
+        } header: {
+            Text("What's this song?")
+        } footer: {
+            Text("The Shazam button in the Music tab. Automatic listens to what this Mac is playing when something plays (headphones too), else the microphone. Uses Apple's ShazamKit when it's enabled for NotchFlow's app ID; otherwise a Shortcut named \"\(SongRecognitionPolicy.shortcutName)\" with the Recognize Music action.")
+        }
+        .confirmationDialog("Clear recent finds?", isPresented: $confirmClearSongs) {
+            Button("Clear", role: .destructive) { songRecognizer.clearHistory() }
+        }
     }
 
     @ViewBuilder private var youtubeMusicSection: some View {
@@ -5246,6 +5277,7 @@ struct Shortcuts: View {
                 Section {
                     shortcutRow("Open or close the notch", detail: "From anywhere.", name: .toggleNotchOpen)
                     shortcutRow("Sneak peek", detail: "Shows the song under the notch for a few seconds.", name: .toggleSneakPeek)
+                    shortcutRow("What's this song?", detail: "Opens Music and recognizes the song playing.", name: .recognizeSong)
                 } header: {
                     Text("Notch")
                 }
