@@ -1210,8 +1210,12 @@ class MusicManager: ObservableObject {
 
     func seek(to position: TimeInterval) {
         Task { @MainActor in
-            if let builtIn = self.builtInPlayer() { await builtIn.seek(to: position); return }
-            await self.activeController?.seek(to: position)
+            // Show the new position right away; the player's next update confirms it.
+            let target = min(max(0, position), self.songDuration > 0 ? self.songDuration : position)
+            self.elapsedTime = target
+            self.timestampDate = Date()
+            if let builtIn = self.builtInPlayer() { await builtIn.seek(to: target); return }
+            await self.activeController?.seek(to: target)
         }
     }
 

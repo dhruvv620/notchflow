@@ -206,30 +206,38 @@ enum YouTubeMusicPlayerPolicy {
 
     enum Command: Sendable { case play, pause, next, previous, shuffle, repeatMode, seek(Double) }
 
-    /// The script for a player command: the page's own buttons, with YouTube
-    /// Music's keyboard shortcuts as a fallback.
+    /// The script for a player command: YouTube's own player API on
+    /// `#movie_player` (what its buttons use), then the page's buttons and
+    /// keyboard shortcuts as fallbacks.
     static func script(for command: Command) -> String {
         func click(_ selector: String, key: String, code: String, keyCode: Int) -> String {
             """
-            (function () {
-              var b = document.querySelector('\(selector)');
-              if (b) { b.click(); return true; }
-              var e = new KeyboardEvent('keydown', { key: '\(key)', code: '\(code)', keyCode: \(keyCode), which: \(keyCode), bubbles: true });
-              document.body.dispatchEvent(e);
-              return false;
-            })();
+            var b = document.querySelector('\(selector)');
+            if (b) { b.click(); return true; }
+            var e = new KeyboardEvent('keydown', { key: '\(key)', code: '\(code)', keyCode: \(keyCode), which: \(keyCode), bubbles: true });
+            document.body.dispatchEvent(e);
+            return false;
             """
         }
+        func wrap(_ body: String) -> String {
+            "(function () { var p = document.getElementById('movie_player'); var v = document.querySelector('video'); \(body) })();"
+        }
         switch command {
-        case .play: return "(function () { var v = document.querySelector('video'); if (v) { v.play(); return true; } return false; })();"
-        case .pause: return "(function () { var v = document.querySelector('video'); if (v) { v.pause(); return true; } return false; })();"
-        case .next: return click("ytmusic-player-bar .next-button", key: "k", code: "KeyK", keyCode: 75)
-        case .previous: return click("ytmusic-player-bar .previous-button", key: "j", code: "KeyJ", keyCode: 74)
-        case .shuffle: return click("ytmusic-player-bar .shuffle", key: "s", code: "KeyS", keyCode: 83)
-        case .repeatMode: return click("ytmusic-player-bar .repeat", key: "r", code: "KeyR", keyCode: 82)
+        case .play:
+            return wrap("if (p && p.playVideo) { p.playVideo(); return true; } if (v) { v.play(); return true; } return false;")
+        case .pause:
+            return wrap("if (p && p.pauseVideo) { p.pauseVideo(); return true; } if (v) { v.pause(); return true; } return false;")
+        case .next:
+            return wrap("if (p && p.nextVideo) { p.nextVideo(); return true; } " + click("ytmusic-player-bar .next-button", key: "k", code: "KeyK", keyCode: 75))
+        case .previous:
+            return wrap("if (p && p.previousVideo) { p.previousVideo(); return true; } " + click("ytmusic-player-bar .previous-button", key: "j", code: "KeyJ", keyCode: 74))
+        case .shuffle:
+            return wrap(click("ytmusic-player-bar .shuffle", key: "s", code: "KeyS", keyCode: 83))
+        case .repeatMode:
+            return wrap(click("ytmusic-player-bar .repeat", key: "r", code: "KeyR", keyCode: 82))
         case .seek(let seconds):
             let time = seconds.isFinite ? max(0, seconds) : 0
-            return "(function () { var v = document.querySelector('video'); if (v) { v.currentTime = \(time); return true; } return false; })();"
+            return wrap("if (p && p.seekTo) { p.seekTo(\(time), true); return true; } if (v) { v.currentTime = \(time); return true; } return false;")
         }
     }
 }

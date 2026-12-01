@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 ### Fixed
+- **Dragging the music slider skips to that point**: the built-in YouTube Music player now seeks (and plays, pauses, skips) through YouTube's own player instead of the video element, which YouTube Music undid, and for every player the slider and time stay where you let go instead of snapping back while the player catches up.
 
 ## [1.2.7] - 2026-11-24
 

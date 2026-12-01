@@ -20,7 +20,8 @@ struct YouTubeMusicPlayerRegression {
         try check(P.snapshot(from: "not json") == nil, "Garbage accepted")
         try check(P.watchURL(videoID: "4NRXx6U8ABQ")?.absoluteString == "https://music.youtube.com/watch?v=4NRXx6U8ABQ", "Watch URL wrong")
         try check(P.watchURL(videoID: "a&b=c") == nil && P.watchURL(videoID: "") == nil, "Unsafe video id accepted")
-        try check(P.script(for: .seek(42)).contains("currentTime = 42.0") && P.script(for: .seek(.nan)).contains("currentTime = 0.0"), "Seek script wrong")
+        try check(P.script(for: .seek(42)).contains("p.seekTo(42.0, true)") && P.script(for: .seek(42)).contains("currentTime = 42.0")
+                  && P.script(for: .seek(.nan)).contains("seekTo(0.0, true)"), "Seek script wrong")
         try check(P.script(for: .next).contains(".next-button"), "Next doesn't press the page's button")
         try check(P.searchQuery(title: "Tum Tak", artist: "A.R. Rahman, Javed Ali, Kirti Sagathia & Pooja AV") == "Tum Tak A.R. Rahman",
                   "Search query kept the whole credit list")
