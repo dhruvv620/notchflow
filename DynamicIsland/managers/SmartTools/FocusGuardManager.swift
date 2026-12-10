@@ -12,7 +12,7 @@ extension Defaults.Keys {
     static let focusGuardApps = Key<String>("focusGuardApps", default: "")
 }
 
-/// The distraction meter: while a Pomodoro focus block runs, checks the
+/// The distraction meter: while a Pomodoro focus block or a Flow block runs, checks the
 /// front app (and, for browsers, the front tab's address) every few seconds
 /// and counts the time spent on distracting sites and apps.
 @MainActor
@@ -52,7 +52,7 @@ final class FocusGuardManager: ObservableObject {
 
     private var isInFocusBlock: Bool {
         let pomodoro = TimerModesManager.shared.pomodoro
-        return pomodoro.isActive && !pomodoro.isPaused && pomodoro.phase == .focus
+        return (pomodoro.isActive && !pomodoro.isPaused && pomodoro.phase == .focus) || FlowModeManager.shared.isWorking
     }
 
     private func tick(now: Date) {

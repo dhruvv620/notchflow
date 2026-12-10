@@ -14,6 +14,8 @@ final class TimerModesManager: ObservableObject {
     @Published private(set) var pomodoro = PomodoroLifecycle()
     @Published private(set) var stopwatch = StopwatchLifecycle()
     private var ownedSessionID: UUID?
+    /// When the current focus phase began, for the intention log.
+    private var focusStartedAt: Date?
     private var ticker: Timer?
     private var subscriptions = Set<AnyCancellable>()
     private var wakeObserver: NSObjectProtocol?
@@ -35,10 +37,13 @@ final class TimerModesManager: ObservableObject {
     }
 
     func startPomodoro(configuration: PomodoroConfiguration) {
+        // One focus mode at a time.
+        if FlowModeManager.shared.isWorking { FlowModeManager.shared.end() }
         stopTicker()
         var next = PomodoroLifecycle(configuration: configuration)
         next.start(at: Date())
         pomodoro = next
+        focusStartedAt = Date()
         mirrorNewPhase(at: Date())
         startTicker()
         FocusHistory.shared.pomodoroEntered(pomodoro.phase)
@@ -66,6 +71,16 @@ final class TimerModesManager: ObservableObject {
 
     func stopPomodoro(stopDisplayedTimer: Bool = true) {
         let shouldStopTimer = stopDisplayedTimer && ownsDisplayedTimer
+        // Ending mid-focus after five minutes still asks how it went.
+        if pomodoro.isActive, pomodoro.phase == .focus {
+            let now = Date()
+            let worked = pomodoro.phaseDuration - pomodoro.remaining(at: now)
+            if worked >= 5 * 60 {
+                FocusIntentions.shared.blockEnded(kind: .pomodoro, startedAt: focusStartedAt ?? now.addingTimeInterval(-worked),
+                                                  endedAt: now, minutes: worked / 60)
+            }
+        }
+        focusStartedAt = nil
         ownedSessionID = nil
         stopTicker()
         var next = pomodoro
@@ -75,9 +90,9 @@ final class TimerModesManager: ObservableObject {
         FocusHistory.shared.pomodoroEntered(nil)
     }
 
-    func startNormalTimer(duration: TimeInterval) {
-        stopPomodoro(stopDisplayedTimer: false)
-        timer.startTimer(duration: duration, name: "Timer")
+    /// Adds a timer to the Timer tab's list; several can run at once.
+    func startNormalTimer(duration: TimeInterval, name: String = "") {
+        TimerStack.shared.add(name: name, seconds: duration)
     }
 
     func startStopwatch() {
@@ -131,7 +146,12 @@ final class TimerModesManager: ObservableObject {
         let finished = min(8, max(0, next.completedFocusSessions - completedBefore))
         if finished > 0 {
             FocusHistory.shared.recordFocus(minutes: Double(finished) * next.configuration.focusDuration / 60, at: now)
+            let minutes = next.configuration.focusDuration / 60
+            FocusIntentions.shared.blockEnded(kind: .pomodoro,
+                                              startedAt: focusStartedAt ?? now.addingTimeInterval(-next.configuration.focusDuration),
+                                              endedAt: now, minutes: minutes)
         }
+        if changed && next.phase == .focus { focusStartedAt = now }
         if changed { FocusHistory.shared.pomodoroEntered(next.phase) }
         if changed {
             mirrorNewPhase(at: now)

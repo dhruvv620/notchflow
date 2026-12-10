@@ -7,16 +7,24 @@ import Defaults
 import SwiftUI
 
 private enum TimerSection: String, CaseIterable, Identifiable {
-    case timer = "Timer", pomodoro = "Pomodoro", stopwatch = "Stopwatch"
+    case timer = "Timer", pomodoro = "Pomodoro", flow = "Flow", stopwatch = "Stopwatch", log = "Log"
     var id: String { rawValue }
 }
 
-/// Three compact tools share one tab; secondary duration controls open in a popover.
+/// Timers, Pomodoro, Flow mode, a stopwatch and the focus log share one tab;
+/// secondary duration controls open in a popover.
 struct NotchTimerView: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
     @ObservedObject private var appearance = NotchAppearanceModel.shared
     @ObservedObject private var timer = TimerManager.shared
     @ObservedObject private var modes = TimerModesManager.shared
+    @ObservedObject private var stack = TimerStack.shared
+    @ObservedObject private var flow = FlowModeManager.shared
+    @ObservedObject private var intentions = FocusIntentions.shared
+    @Default(.flowAimMinutes) private var flowAimMinutes
+    @Default(.flowMaximumMinutes) private var flowMaximumMinutes
+    @Default(.flowBreakRatio) private var flowBreakRatio
+    @State private var newTimerText = ""
     @Default(.enableTimerFeature) private var enabled
     @Default(.timerPresets) private var presets
     @AppStorage("notchflowTimerSection") private var storedSection = TimerSection.timer.rawValue
@@ -48,10 +56,17 @@ struct NotchTimerView: View {
                     header
                     navigation
                     Group {
-                        switch section {
-                        case .timer: countdownContent
-                        case .pomodoro: pomodoroContent
-                        case .stopwatch: stopwatchContent
+                        if let pending = intentions.pending {
+                            // "Done?" comes first, whichever section is open.
+                            recapCard(pending)
+                        } else {
+                            switch section {
+                            case .timer: countdownContent
+                            case .pomodoro: pomodoroContent
+                            case .flow: flowContent
+                            case .stopwatch: stopwatchContent
+                            case .log: logContent
+                            }
                         }
                     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 }
@@ -87,7 +102,7 @@ struct NotchTimerView: View {
             Text("Timers").font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 8)
             Text(statusLabel).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            if section != .stopwatch {
+            if section == .timer || section == .pomodoro || section == .flow {
                 Button { showConfiguration = true } label: { Image(systemName: "slider.horizontal.3") }
                     .buttonStyle(.plain).font(.system(size: 12)).help("Duration and session settings")
             }
@@ -96,7 +111,7 @@ struct NotchTimerView: View {
     }
 
     private var navigation: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             ForEach(TimerSection.allCases) { value in
                 let selected = section == value
                 Button { storedSection = value.rawValue } label: {
@@ -114,30 +129,33 @@ struct NotchTimerView: View {
 
     private var statusLabel: String {
         switch section {
-        case .timer: return timer.isTimerActive ? timer.timerName : "New timer"
+        case .timer: return stack.timers.isEmpty ? "New timer" : (stack.timers.count == 1 ? "1 timer" : "\(stack.timers.count) timers")
         case .pomodoro: return modes.pomodoro.isActive ? "\(modes.pomodoro.completedFocusSessions) completed" : "New pomodoro"
+        case .flow: return flow.isWorking ? flow.state.title : (flow.breakTimer != nil ? "On a break" : "No fixed length")
         case .stopwatch: return modes.stopwatch.isRunning ? "Running" : (modes.stopwatch.hasStarted ? "Paused" : "Ready")
+        case .log: return FocusIntentionPolicy.dayLabel(intentions.today)
         }
     }
 
     @ViewBuilder private var primaryAction: some View {
         switch section {
         case .timer:
-            if timer.isTimerActive {
-                if timer.allowsManualInteraction {
-                    actionPill(timer.isPaused ? "Resume" : "Pause", icon: timer.isPaused ? "play.fill" : "pause.fill") {
-                        if modes.ownsDisplayedTimer {
-                            timer.isPaused ? modes.resumePomodoro() : modes.pausePomodoro()
-                        } else { timer.isPaused ? timer.resumeTimer() : timer.pauseTimer() }
-                    }
-                }
-            } else { actionPill("Start", icon: "play.fill") { requestStart(.timer) }.disabled(timerDuration <= 0) }
+            actionPill(stack.timers.isEmpty ? "Start" : "Add", icon: stack.timers.isEmpty ? "play.fill" : "plus") { addTimer() }
+                .disabled(timerDuration <= 0 && TimerStackPolicy.parse(newTimerText) == nil)
         case .pomodoro:
             if modes.ownsDisplayedTimer {
                 actionPill(modes.pomodoro.isPaused ? "Resume" : "Pause", icon: modes.pomodoro.isPaused ? "play.fill" : "pause.fill") {
                     modes.pomodoro.isPaused ? modes.resumePomodoro() : modes.pausePomodoro()
                 }
             } else { actionPill("Start", icon: "play.fill") { requestStart(.pomodoro) } }
+        case .flow:
+            if flow.isWorking {
+                actionPill("Break · \(Int(flow.earnedBreak / 60))m", icon: "cup.and.saucer.fill") { flow.takeBreak() }
+            } else {
+                actionPill(flow.breakTimer != nil ? "Start next flow" : "Start", icon: "play.fill") { requestStart(.flow) }
+            }
+        case .log:
+            EmptyView()
         case .stopwatch:
             actionPill(modes.stopwatch.isRunning ? "Pause" : (modes.stopwatch.hasStarted ? "Resume" : "Start"),
                        icon: modes.stopwatch.isRunning ? "pause.fill" : "play.fill") {
@@ -162,40 +180,130 @@ struct NotchTimerView: View {
 
     private var countdownContent: some View {
         VStack(spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(timer.isTimerActive ? timer.formattedRemainingTime() : format(timerDuration))
-                    .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(timer.isOvertime ? Color.red : Color.white)
-                Spacer()
-                if timer.isTimerActive {
-                    if timer.allowsManualInteraction {
-                        Button("End", role: .destructive) {
-                            if modes.ownsDisplayedTimer { modes.stopPomodoro() } else { timer.forceStopTimer() }
-                        }.font(.caption).buttonStyle(.plain)
-                    } else { Text("Controlled by Clock").font(.caption2).foregroundStyle(.secondary) }
+            HStack(spacing: 6) {
+                TextField(stack.timers.isEmpty ? "Name it, or type \"pasta 9m\"" : "Add another: \"laundry 45m\"", text: $newTimerText)
+                    .textFieldStyle(.plain).font(.system(size: 12))
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+                    .onSubmit { addTimer() }
+                if let parsed = TimerStackPolicy.parse(newTimerText) {
+                    Text(format(parsed.seconds)).font(.caption).monospacedDigit().foregroundStyle(appearance.accentColor)
                 } else {
-                    Menu("Presets") {
-                        ForEach(presets) { preset in
-                            Button(preset.name) { timerDuration = preset.duration }
+                    Menu(format(timerDuration)) {
+                        ForEach([1, 3, 5, 10, 15, 25, 30, 45, 60], id: \.self) { minutes in
+                            Button("\(minutes) min") { timerDuration = Double(minutes) * 60 }
                         }
-                        if presets.isEmpty { Text("Add presets in Timer settings") }
-                    }.font(.caption).menuStyle(.borderlessButton).fixedSize()
+                        if !presets.isEmpty {
+                            Divider()
+                            ForEach(presets) { preset in
+                                Button(preset.name) {
+                                    timerDuration = preset.duration
+                                    if newTimerText.trimmingCharacters(in: .whitespaces).isEmpty { newTimerText = preset.name }
+                                }
+                            }
+                        }
+                    }
+                    .font(.caption).menuStyle(.borderlessButton).fixedSize()
+                    .help("Duration for a timer without a time in its name")
                 }
             }
-            if timer.isTimerActive {
-                ProgressView(value: min(max(timer.progress, 0), 1)).tint(timer.isOvertime ? .red : appearance.accentColor)
-                Text(timer.isPaused ? "Paused" : "Timer continues while the notch is closed")
-                    .font(.caption2).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-            } else {
+            if timer.isTimerActive && !stack.ownsDisplayedTimer && !modes.ownsDisplayedTimer {
+                // A timer started elsewhere (Clock, the timer menu) is in the notch.
+                HStack(spacing: 8) {
+                    Image(systemName: "timer").font(.system(size: 10)).foregroundStyle(appearance.accentColor)
+                    Text(timer.timerName).font(.system(size: 12)).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(timer.formattedRemainingTime()).font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(timer.isOvertime ? Color.red : Color.white)
+                    if timer.allowsManualInteraction {
+                        Button { timer.isPaused ? timer.resumeTimer() : timer.pauseTimer() } label: {
+                            Image(systemName: timer.isPaused ? "play.fill" : "pause.fill")
+                        }.buttonStyle(.plain).font(.system(size: 10))
+                        Button { timer.forceStopTimer() } label: { Image(systemName: "xmark") }
+                            .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    } else {
+                        Text("Clock").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+            }
+            if stack.timers.isEmpty {
                 CompactDurationRuler(minutes: Binding(get: { timerDuration / 60 }, set: { timerDuration = $0 * 60 }), accent: appearance.accentColor)
-                Text("Drag the ruler · use settings for hours and seconds").font(.caption2).foregroundStyle(.secondary)
+                Text("Run several at once: pasta, laundry, a deploy check. The soonest shows in the notch.")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            } else {
+                TimelineView(.animation(minimumInterval: 1, paused: false)) { context in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 3) {
+                            ForEach(Array(TimerStackPolicy.ordered(stack.timers, now: context.date).enumerated()), id: \.element.id) { index, item in
+                                timerRow(item, index: index, now: context.date)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
+    private func timerRow(_ item: NamedTimer, index: Int, now: Date) -> some View {
+        let remaining = item.remaining(at: now)
+        let done = item.isDone(at: now)
+        let progress = item.duration > 0 ? min(1, max(0, 1 - remaining / item.duration)) : 1
+        let inFront = stack.displayedID == item.id
+        return HStack(spacing: 8) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.15), lineWidth: 2)
+                Circle().trim(from: 0, to: progress).stroke(done ? Color.red : appearance.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 13, height: 13)
+            Text(TimerStackPolicy.displayName(item.name, index: index))
+                .font(.system(size: 12, weight: inFront ? .semibold : .regular)).lineLimit(1)
+            if item.isPaused { Text("Paused").font(.caption2).foregroundStyle(.secondary) }
+            Spacer(minLength: 4)
+            Text(done ? "Done " + TimerStackPolicy.label(remaining) : TimerStackPolicy.label(remaining))
+                .font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(done ? Color.red : (item.isPaused ? Color.secondary : Color.white))
+            Button { stack.addMinute(item.id) } label: { Text("+1m").font(.system(size: 10, weight: .semibold)) }
+                .buttonStyle(.plain).foregroundStyle(.secondary).help("Add a minute")
+            if !done {
+                Button { stack.togglePause(item.id) } label: { Image(systemName: item.isPaused ? "play.fill" : "pause.fill") }
+                    .buttonStyle(.plain).font(.system(size: 10)).help(item.isPaused ? "Resume" : "Pause")
+            }
+            Button { stack.remove(item.id) } label: { Image(systemName: done ? "checkmark" : "xmark") }
+                .buttonStyle(.plain).font(.system(size: 10, weight: .semibold)).foregroundStyle(done ? Color.red : Color.secondary)
+                .help(done ? "Dismiss" : "Remove")
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Color.white.opacity(inFront ? 0.1 : 0.05), in: RoundedRectangle(cornerRadius: 7))
+    }
+
+    private func addTimer() {
+        let text = newTimerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let parsed = TimerStackPolicy.parse(text) {
+            modes.startNormalTimer(duration: parsed.seconds, name: parsed.name)
+        } else {
+            guard timerDuration > 0 else { return }
+            modes.startNormalTimer(duration: timerDuration, name: text)
+        }
+        newTimerText = ""
+    }
+
+    /// One line before a focus block: what you mean to finish.
+    private var intentionField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "target").font(.system(size: 10)).foregroundStyle(appearance.accentColor)
+            TextField("What will you finish? (optional)", text: $intentions.draft)
+                .textFieldStyle(.plain).font(.system(size: 12))
+        }
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+    }
+
     private var pomodoroContent: some View {
         VStack(spacing: 4) {
+            intentionField
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(modes.pomodoro.isActive ? format(modes.pomodoro.remaining(at: Date())) : format(focusMinutes * 60))
                     .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
@@ -225,6 +333,182 @@ struct NotchTimerView: View {
         }
     }
 
+    private var flowContent: some View {
+        VStack(spacing: 5) {
+            if flow.isWorking {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    TimelineView(.animation(minimumInterval: 1, paused: false)) { context in
+                        Text(StopwatchLifecycle.compactLabel(flow.liveWork(at: context.date)))
+                            .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                    }
+                    HStack(spacing: 4) {
+                        Circle().fill(FlowLiveActivity.color(for: flow.state)).frame(width: 7, height: 7)
+                        Text(flow.state.title.lowercased()).font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(FlowLiveActivity.color(for: flow.state))
+                    }
+                    Spacer()
+                    Button("End", role: .destructive) { flow.end() }.font(.caption).buttonStyle(.plain)
+                }
+                if flow.suggestsBreak {
+                    HStack(spacing: 8) {
+                        Image(systemName: "cup.and.saucer.fill").foregroundStyle(FlowLiveActivity.amber)
+                        Text(flow.workSeconds >= flow.settings.maximumMinutes * 60
+                             ? "\(FlowModePolicy.durationLabel(flow.workSeconds)) in. Time for a real break."
+                             : "Your focus is fading. You've earned \(Int(flow.earnedBreak / 60)) min.")
+                            .font(.system(size: 11)).lineLimit(2)
+                        Spacer(minLength: 4)
+                        Button("Keep going") { flow.keepGoing() }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(FlowLiveActivity.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: 7))
+                } else {
+                    focusMeter
+                }
+                intentionField
+            } else if let breakTimer = flow.breakTimer {
+                TimelineView(.animation(minimumInterval: 1, paused: false)) { context in
+                    let remaining = breakTimer.remaining(at: context.date)
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(TimerStackPolicy.label(remaining))
+                            .font(.system(size: 30, weight: .semibold, design: .rounded)).monospacedDigit()
+                            .foregroundStyle(remaining <= 0 ? Color.red : Color.white)
+                        Text(remaining <= 0 ? "break's over" : "of break").font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(appearance.accentColor)
+                        Spacer()
+                    }
+                }
+                Text("You worked \(FlowModePolicy.durationLabel(flow.lastBlockSeconds)). Stand up, look away, drink some water.")
+                    .font(.caption2).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                intentionField
+            } else {
+                intentionField
+                Text("No fixed length. Work until your focus fades: after \(Int(flowAimMinutes)) min, Flow suggests a break when you start drifting (idle, hopping between apps, distracting sites), and lets deep focus run on up to \(Int(flowMaximumMinutes)) min. Every \(Int(flowBreakRatio)) min of work earns 1 min of break.")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if focusHistory.weekMinutes > 0 { FocusWeekStrip() }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var focusMeter: some View {
+        HStack(spacing: 8) {
+            Text("Focus").font(.caption2).foregroundStyle(.secondary)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule().fill(FlowLiveActivity.color(for: flow.state))
+                        .frame(width: proxy.size.width * (flow.score ?? 0))
+                }
+            }
+            .frame(height: 4)
+            Text(flow.score.map { "\(Int(($0 * 100).rounded()))%" } ?? "reading…")
+                .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                .frame(width: 48, alignment: .trailing)
+        }
+        .help("How focused the last five minutes looked: time active at the keyboard and mouse, fewer app switches, no distracting sites")
+    }
+
+    private var logContent: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Today: " + FocusIntentionPolicy.dayLabel(intentions.today)).font(.system(size: 11, weight: .semibold))
+                    if let rate = intentions.week.hitRate {
+                        Text("Last 7 days: \(Int((rate * 100).rounded()))% of what you planned got done")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                if intentions.canWriteRecap {
+                    Button { intentions.writeRecap() } label: {
+                        Label(intentions.isWritingRecap ? "Writing…" : "Recap my day", systemImage: "sparkles")
+                            .font(.system(size: 10, weight: .semibold))
+                    }
+                    .buttonStyle(.plain).foregroundStyle(appearance.accentColor).disabled(intentions.isWritingRecap)
+                    .help("A short AI recap of today's blocks, from your AI provider in Settings › Smart Tools")
+                }
+            }
+            if let recap = intentions.aiRecap {
+                Text(recap).font(.system(size: 11)).foregroundStyle(.white.opacity(0.9))
+                    .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(appearance.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+                    .textSelection(.enabled)
+            } else if let error = intentions.aiRecapError {
+                Text(error).font(.caption2).foregroundStyle(.red).lineLimit(2)
+            }
+            if intentions.entries.isEmpty {
+                Text("Type what you'll finish before a Pomodoro or Flow block. When it ends, the notch asks \"Done?\" and it lands here, so you can see what you planned and what you finished.")
+                    .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 3) {
+                        ForEach(intentions.recent) { entry in logRow(entry) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func logRow(_ entry: FocusLogEntry) -> some View {
+        HStack(spacing: 7) {
+            if let outcome = entry.outcome {
+                Image(systemName: outcome.symbol).font(.system(size: 11))
+                    .foregroundStyle(outcome == .done ? Color.green : (outcome == .partly ? Color.orange : Color.secondary))
+            } else {
+                Image(systemName: "questionmark.circle").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(entry.intention).font(.system(size: 11)).lineLimit(1)
+                Text("\(Int(entry.minutes.rounded())) min · \(entry.kind.title) · \(entry.startedAt.formatted(date: Calendar.current.isDateInToday(entry.startedAt) ? .omitted : .abbreviated, time: .shortened))")
+                    .font(.system(size: 9)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if entry.outcome == nil {
+                ForEach(FocusOutcome.allCases, id: \.self) { outcome in
+                    Button { intentions.answer(outcome, for: entry.id) } label: { Image(systemName: outcome.symbol) }
+                        .buttonStyle(.plain).font(.system(size: 11)).foregroundStyle(.secondary).help(outcome.title)
+                }
+            }
+        }
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7))
+        .contextMenu {
+            ForEach(FocusOutcome.allCases, id: \.self) { outcome in
+                Button(outcome.title) { intentions.answer(outcome, for: entry.id) }
+            }
+            Divider()
+            Button("Delete", role: .destructive) { intentions.delete(entry.id) }
+        }
+    }
+
+    private func recapCard(_ entry: FocusLogEntry) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "target").foregroundStyle(appearance.accentColor)
+                Text("Done?").font(.system(size: 13, weight: .semibold))
+                Text("\(Int(entry.minutes.rounded())) min \(entry.kind.title)").font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                Button("Not now") { intentions.skipRecap() }.font(.caption).buttonStyle(.plain).foregroundStyle(.secondary)
+            }
+            Text(entry.intention).font(.system(size: 14, weight: .medium)).lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 8) {
+                ForEach(FocusOutcome.allCases, id: \.self) { outcome in
+                    Button { intentions.answer(outcome) } label: {
+                        Label(outcome == .done ? "Yes" : outcome.title, systemImage: outcome.symbol)
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(maxWidth: .infinity).padding(.vertical, 6)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(outcome == .done ? Color.green : (outcome == .partly ? Color.orange : Color.white.opacity(0.75)))
+                }
+            }
+            Text("Partly or No keeps this line for your next block.").font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+
     private var stopwatchContent: some View {
         VStack(spacing: 9) {
             TimelineView(.animation(minimumInterval: 0.1, paused: !modes.stopwatch.isRunning)) { context in
@@ -244,8 +528,14 @@ struct NotchTimerView: View {
 
     private var configurationPopover: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(section == .pomodoro ? "Pomodoro settings" : "Timer duration").font(.headline)
-            if section == .pomodoro {
+            Text(section == .pomodoro ? "Pomodoro settings" : (section == .flow ? "Flow settings" : "Timer duration")).font(.headline)
+            if section == .flow {
+                Stepper("No break before \(Int(flowAimMinutes)) min", value: $flowAimMinutes, in: 5...120, step: 5)
+                Stepper("Always suggest a break at \(Int(flowMaximumMinutes)) min", value: $flowMaximumMinutes, in: 30...240, step: 15)
+                Stepper("1 min of break per \(Int(flowBreakRatio)) min of work", value: $flowBreakRatio, in: 2...10, step: 1)
+                Text("Flow reads focus from keyboard and mouse activity and how often you switch apps. Turn on the Distraction meter (Settings › Smart Tools) to count distracting sites too. \"Don't disturb me during focus\" in Pomodoro settings also holds pop-ups during Flow.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if section == .pomodoro {
                 Group {
                     Stepper("Focus: \(Int(focusMinutes)) min", value: $focusMinutes, in: 1...90)
                     Stepper("Short break: \(Int(shortBreakMinutes)) min", value: $shortBreakMinutes, in: 1...60)
@@ -297,13 +587,18 @@ struct NotchTimerView: View {
 
     private func requestStart(_ section: TimerSection) {
         pendingStart = section
-        if timer.isTimerActive { replacingTimer = true } else { begin(section) }
+        // Flow and the timer list never replace what the notch shows; a Pomodoro
+        // asks first unless the notch is showing one of the list's timers.
+        if section == .pomodoro && timer.isTimerActive && !stack.ownsDisplayedTimer { replacingTimer = true } else { begin(section) }
     }
     private func begin(_ section: TimerSection) {
         showConfiguration = false
         DynamicIslandViewCoordinator.shared.timerLiveActivityEnabled = true
-        if section == .pomodoro { modes.startPomodoro(configuration: configuration) }
-        else { modes.startNormalTimer(duration: max(1, timerDuration)) }
+        switch section {
+        case .pomodoro: modes.startPomodoro(configuration: configuration)
+        case .flow: flow.start()
+        default: addTimer()
+        }
     }
     private func format(_ interval: TimeInterval) -> String {
         let total = max(0, Int(ceil(interval)))

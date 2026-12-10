@@ -884,6 +884,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         EnergySaver.shared.start()
         FocusGuardManager.shared.start()
         FocusQuiet.shared.start()
+        TimerStack.shared.start()
         TimeTracker.shared.start()
         PromiseKeeper.shared.start()
         WorkspaceManager.shared.start()

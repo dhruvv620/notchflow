@@ -6,7 +6,7 @@ NotchFlow runs on your Mac. It has no account, no analytics and no tracking, and
 
 With Full Disk Access, the promise keeper also reads new messages from the Messages app's history (`~/Library/Messages/chat.db`, from a private copy, never changed) to see what you send and the message you answered; only messages from the moment it's turned on, and nothing leaves your Mac unless "Understand any language" is on (see below). Turn it off with Settings > Productivity > See what I send in Messages.
 
-Settings, clipboard history, notes, todos, Pomodoro history, tracked time, promises, workspaces, Cuely scripts, the notification inbox and agent sessions are stored on your Mac only (in NotchFlow's preferences and in `~/Library/Application Support/NotchFlow`). Keys you enter (your AI provider keys, GitHub) are kept in your login Keychain.
+Settings, clipboard history, notes, todos, Pomodoro history, your focus log (intentions and how they went), named timers, tracked time, promises, workspaces, Cuely scripts, the notification inbox and agent sessions are stored on your Mac only (in NotchFlow's preferences and in `~/Library/Application Support/NotchFlow`). Keys you enter (your AI provider keys, GitHub) are kept in your login Keychain.
 
 ## Permissions and why they are asked for
 
@@ -37,6 +37,7 @@ Only for features you turn on, and only to the service that feature needs:
 - **Smart replies**: the AI provider you choose in Settings > Smart Tools (MiniMax, OpenAI, Claude, Gemini, Groq, OpenRouter, DeepSeek, Mistral, xAI, Together, or a custom server), with the message you are replying to, only when you tap the sparkles button. With Ollama or LM Studio nothing leaves your Mac.
 - **Promise keeper, Understand any language** (off by default): the same AI provider, with messages that contain a word hinting at a promise or a time, a few at a time and at most 300 a day. Other messages stay on your Mac.
 - **Screen assistant**: the AI provider you chose, with what you ask and the screenshot you take.
+- **Recap my day** (Timer tab › Log): the AI provider you chose, with today's focus intentions, their minutes and whether you finished them, only when you tap the button. Flow mode reads idle time and the front app on your Mac; none of it is sent anywhere.
 - **Build watcher**: GitHub, with your token, for the repositories you list.
 - **WhatsApp**: the GOWA gateway runs on your Mac and talks to WhatsApp for your linked account (or both, when you add a second one in Settings > WhatsApp; each is a separate linked device on its phone).
 - **LLM usage**: model prices from NotchFlow's repository, and the usage pages of the AI tools you connect.

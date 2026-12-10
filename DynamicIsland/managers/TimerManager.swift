@@ -205,15 +205,23 @@ class TimerManager: ObservableObject {
         isDeadlineManaged = true
     }
 
-    func updateManagedTimer(remaining: TimeInterval, duration: TimeInterval, paused: Bool, name: String) {
+    /// `overtime` above zero shows the timer as gone off, counting up.
+    func updateManagedTimer(remaining: TimeInterval, duration: TimeInterval, paused: Bool, name: String, overtime: TimeInterval = 0) {
         guard isDeadlineManaged && isTimerActive else { return }
-        timerName = name
+        if timerName != name { timerName = name }
         totalDuration = duration
-        remainingTime = max(0, remaining)
-        elapsedTime = max(0, duration - remainingTime)
-        isPaused = paused
-        isFinished = false
-        isOvertime = false
+        if overtime > 0 {
+            remainingTime = -overtime.rounded(.down)
+            elapsedTime = duration
+            isFinished = true
+            isOvertime = true
+        } else {
+            remainingTime = max(0, remaining)
+            elapsedTime = max(0, duration - remainingTime)
+            isFinished = false
+            isOvertime = false
+        }
+        if isPaused != paused { isPaused = paused }
         lastUpdated = Date()
     }
 

@@ -49,6 +49,8 @@ struct ContentView: View {
     @ObservedObject var musicManager = MusicManager.shared
     @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var timerModes = TimerModesManager.shared
+    @ObservedObject var flowMode = FlowModeManager.shared
+    @ObservedObject var focusIntentions = FocusIntentions.shared
     @ObservedObject var reminderManager = ReminderLiveActivityManager.shared
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var statsManager = StatsManager.shared
@@ -374,6 +376,18 @@ struct ContentView: View {
         orbitRhythm.scatteredApps != nil && !isMusicFirst && canShowClosedActivity
     }
 
+    /// A Flow mode block. A break suggestion shows even over music.
+    private var isFlowVisible: Bool {
+        enableTimerFeature && flowMode.isWorking && canShowClosedActivity
+            && (flowMode.suggestsBreak || (!timerManager.isTimerActive
+                && !closedMusicPairingEligible(hasActiveMusicSnapshot: hasActiveMusicSnapshotNow)))
+    }
+
+    /// "Done?" for a few minutes after a focus block with an intention.
+    private var isFocusRecapVisible: Bool {
+        enableTimerFeature && focusIntentions.showsRecapInClosedNotch && focusIntentions.pending != nil && canShowClosedActivity
+    }
+
     /// A started stopwatch, when no countdown or music has the closed notch.
     /// While music plays, the stopwatch rides along as the music's secondary.
     private var isStopwatchVisible: Bool {
@@ -475,7 +489,8 @@ struct ContentView: View {
 
         if isCopyActionVisible || isFocusGuardVisible || isScatterVisible || isBuildWatchVisible || isAgentActivityVisible || isFocusSummaryVisible
             || isStashDropVisible
-            || isPromiseNudgeVisible || isWeeklyReportVisible || isWorkRingVisible || isStopwatchVisible {
+            || isPromiseNudgeVisible || isWeeklyReportVisible || isWorkRingVisible || isStopwatchVisible
+            || isFlowVisible || isFocusRecapVisible {
             width = max(width, vm.closedNotchSize.width + 8 + ClosedNotchWingsMetrics.addedWidth + closedPadding)
         }
 
@@ -1201,6 +1216,12 @@ struct ContentView: View {
                       } else if isAgentActivityVisible {
                           AgentLiveActivity(isHovering: isHovering)
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
+                      } else if isFocusRecapVisible {
+                          FocusRecapLiveActivity(isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
+                      } else if isFlowVisible && flowMode.suggestsBreak {
+                          FlowLiveActivity(isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if isFocusSummaryVisible {
                           FocusQuietSummaryActivity(isHovering: isHovering)
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
@@ -1235,6 +1256,9 @@ struct ContentView: View {
                               .transition(closedLiveActivitySwapTransition)
                       } else if (!isCurrentScreenExpansionVisible || currentScreenExpansionType == .timer) && vm.notchState == .closed && timerManager.isTimerActive && coordinator.timerLiveActivityEnabled && !vm.hideOnClosed {
                           TimerLiveActivity()
+                      } else if isFlowVisible {
+                          FlowLiveActivity(isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if isStopwatchVisible {
                           StopwatchLiveActivity(isHovering: isHovering)
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
@@ -1957,6 +1981,9 @@ struct ContentView: View {
             timeTracker.showWeekRequested = true
             coordinator.currentView = .flow
             timeTracker.dismissWeeklyReport()
+        } else if announced == nil, visibleCommunicationCall == nil, isFocusRecapVisible {
+            // "Done?" was in the closed notch; the Timer tab has the answers.
+            coordinator.currentView = .timer
         } else if urgentFirst, announced == nil, visibleCommunicationCall == nil, focusQuiet.summary != nil {
             // Right after a focus block: where the things that came in are.
             coordinator.currentView = focusQuiet.summaryDestination
@@ -1967,6 +1994,10 @@ struct ContentView: View {
             Orbit.shared.requestedTabMode = "today"
         } else if urgentFirst, announced == nil, visibleCommunicationCall == nil, CopyActionManager.hasLiveSuggestion {
             coordinator.currentView = .copyAction
+        } else if announced == nil, visibleCommunicationCall == nil, isFlowVisible {
+            // A Flow block was in the closed notch: open on it.
+            UserDefaults.standard.set("Flow", forKey: "notchflowTimerSection")
+            coordinator.currentView = .timer
         } else if announced == nil, visibleCommunicationCall == nil, isStopwatchVisible {
             // The stopwatch was in the closed notch: open on it.
             UserDefaults.standard.set("Stopwatch", forKey: "notchflowTimerSection")

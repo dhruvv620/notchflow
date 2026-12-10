@@ -41,9 +41,23 @@ final class FocusHistory: ObservableObject {
     /// Called when the Pomodoro enters a phase. Runs the user's shortcut that
     /// turns a Focus on at the start of focus, and the other one on breaks.
     func pomodoroEntered(_ phase: PomodoroPhase?) {
+        pomodoroPhase = phase
+        applyFocus()
+    }
+
+    /// A Flow mode block started or ended.
+    func flowChanged(working: Bool) {
+        flowWorking = working
+        applyFocus()
+    }
+
+    private var pomodoroPhase: PomodoroPhase?
+    private var flowWorking = false
+
+    private func applyFocus() {
         guard Defaults[.pomodoroControlsFocus] else { return }
         // A focus session from the header keeps macOS Focus on through breaks.
-        let wantsFocus = phase == .focus || FocusQuiet.shared.isManualActive
+        let wantsFocus = pomodoroPhase == .focus || flowWorking || FocusQuiet.shared.isManualActive
         guard wantsFocus != focusIsOn else { return }
         focusIsOn = wantsFocus
         let name = wantsFocus ? Defaults[.pomodoroFocusOnShortcut] : Defaults[.pomodoroFocusOffShortcut]

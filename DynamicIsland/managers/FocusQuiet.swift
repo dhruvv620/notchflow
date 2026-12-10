@@ -29,6 +29,7 @@ final class FocusQuiet: ObservableObject {
     /// until it is turned off), or nil when none is running.
     @Published private(set) var manualEnd: Date?
     private var pomodoroQuiet = false
+    private var flowQuiet = false
     private var manualWork: DispatchWorkItem?
     private(set) var held = FocusQuietPolicy.Held()
     private var lastHeld = FocusQuietPolicy.Held()
@@ -50,7 +51,17 @@ final class FocusQuiet: ObservableObject {
                 self.pomodoroQuiet = FocusQuietPolicy.isQuiet(enabled: enabled, isActive: pomodoro.isActive,
                                                              isPaused: pomodoro.isPaused,
                                                              phaseIsFocus: pomodoro.phase == .focus)
-                self.update(quiet: self.pomodoroQuiet || self.isManualActive)
+                self.update(quiet: self.pomodoroQuiet || self.flowQuiet || self.isManualActive)
+            }
+            .store(in: &cancellables)
+        // A Flow mode block is focus too.
+        FlowModeManager.shared.$isWorking
+            .combineLatest(Defaults.publisher(.pomodoroHoldsInterruptions).map(\.newValue))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] working, enabled in
+                guard let self else { return }
+                self.flowQuiet = working && enabled
+                self.update(quiet: self.pomodoroQuiet || self.flowQuiet || self.isManualActive)
             }
             .store(in: &cancellables)
     }
@@ -71,7 +82,7 @@ final class FocusQuiet: ObservableObject {
             manualWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + TimeInterval(minutes) * 60, execute: work)
         }
-        if !wasActive && Defaults[.pomodoroControlsFocus] && !pomodoroQuiet {
+        if !wasActive && Defaults[.pomodoroControlsFocus] && !pomodoroQuiet && !FlowModeManager.shared.isWorking {
             FocusHistory.runShortcut(named: Defaults[.pomodoroFocusOnShortcut])
         }
         update(quiet: true)
@@ -82,10 +93,10 @@ final class FocusQuiet: ObservableObject {
         manualWork?.cancel()
         withAnimation(.smooth(duration: 0.25)) { manualEnd = nil }
         // A running Pomodoro focus block keeps macOS Focus on.
-        if Defaults[.pomodoroControlsFocus] && !pomodoroQuiet {
+        if Defaults[.pomodoroControlsFocus] && !pomodoroQuiet && !FlowModeManager.shared.isWorking {
             FocusHistory.runShortcut(named: Defaults[.pomodoroFocusOffShortcut])
         }
-        update(quiet: pomodoroQuiet)
+        update(quiet: pomodoroQuiet || flowQuiet)
     }
 
     /// "Until you turn it off", or "24 min left".
