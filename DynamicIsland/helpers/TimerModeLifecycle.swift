@@ -190,4 +190,12 @@ struct StopwatchLifecycle: Sendable {
         let total = elapsedBeforeRun + max(0, delta)
         return total.isFinite ? total : elapsedBeforeRun
     }
+    /// Whole seconds for the closed notch: "4:07", or "1:02:09" past an hour.
+    static func compactLabel(_ interval: TimeInterval) -> String {
+        let seconds = interval.isFinite ? max(0, Int(interval)) : 0
+        if seconds >= 3600 {
+            return String(format: "%d:%02d:%02d", seconds / 3600, (seconds / 60) % 60, seconds % 60)
+        }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
 }

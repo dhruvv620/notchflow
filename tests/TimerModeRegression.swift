@@ -65,6 +65,10 @@ struct TimerModeRegression {
         try require(!stopwatch.hasStarted && !stopwatch.isRunning && stopwatch.elapsed(at: origin) == 0, "Stopwatch reset retained state")
         stopwatch.start(at: origin)
         try require(stopwatch.elapsed(at: origin.addingTimeInterval(-10)) == 0, "Clock reversal produced negative elapsed time")
+        try require(StopwatchLifecycle.compactLabel(0) == "0:00", "Zero label wrong")
+        try require(StopwatchLifecycle.compactLabel(247.9) == "4:07", "Minute label wrong")
+        try require(StopwatchLifecycle.compactLabel(3729) == "1:02:09", "Hour label wrong")
+        try require(StopwatchLifecycle.compactLabel(.nan) == "0:00" && StopwatchLifecycle.compactLabel(-5) == "0:00", "Bad input label wrong")
         print("Pomodoro and stopwatch lifecycle checks passed")
     }
 }

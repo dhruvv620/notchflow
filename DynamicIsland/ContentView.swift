@@ -48,6 +48,7 @@ struct ContentView: View {
     @State private var showCallControls = false
     @ObservedObject var musicManager = MusicManager.shared
     @ObservedObject var timerManager = TimerManager.shared
+    @ObservedObject var timerModes = TimerModesManager.shared
     @ObservedObject var reminderManager = ReminderLiveActivityManager.shared
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var statsManager = StatsManager.shared
@@ -373,6 +374,23 @@ struct ContentView: View {
         orbitRhythm.scatteredApps != nil && !isMusicFirst && canShowClosedActivity
     }
 
+    /// A started stopwatch, when no countdown or music has the closed notch.
+    /// While music plays, the stopwatch rides along as the music's secondary.
+    private var isStopwatchVisible: Bool {
+        enableTimerFeature && coordinator.timerLiveActivityEnabled
+            && timerModes.stopwatch.hasStarted && !timerManager.isTimerActive
+            && !closedMusicPairingEligible(hasActiveMusicSnapshot: hasActiveMusicSnapshotNow)
+            && canShowClosedActivity
+    }
+
+    /// Same test the closed-notch chain uses to decide music owns the notch.
+    private var hasActiveMusicSnapshotNow: Bool {
+        if musicManager.isPlaying { return true }
+        let hasMetadata = !musicManager.songTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !musicManager.artistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !musicManager.isPlayerIdle && hasMetadata
+    }
+
     private var isFocusGuardVisible: Bool {
         focusGuard.isOffTrack && !isMusicFirst && canShowClosedActivity
     }
@@ -457,7 +475,7 @@ struct ContentView: View {
 
         if isCopyActionVisible || isFocusGuardVisible || isScatterVisible || isBuildWatchVisible || isAgentActivityVisible || isFocusSummaryVisible
             || isStashDropVisible
-            || isPromiseNudgeVisible || isWeeklyReportVisible || isWorkRingVisible {
+            || isPromiseNudgeVisible || isWeeklyReportVisible || isWorkRingVisible || isStopwatchVisible {
             width = max(width, vm.closedNotchSize.width + 8 + ClosedNotchWingsMetrics.addedWidth + closedPadding)
         }
 
@@ -1121,7 +1139,7 @@ struct ContentView: View {
                       let expansionMatchesSecondary: Bool = {
                           guard let musicSecondary else { return false }
                           switch musicSecondary {
-                          case .timer:
+                          case .timer, .stopwatch:
                               return currentScreenExpansionType == .timer
                           case .reminder:
                               return currentScreenExpansionType == .reminder
@@ -1217,6 +1235,9 @@ struct ContentView: View {
                               .transition(closedLiveActivitySwapTransition)
                       } else if (!isCurrentScreenExpansionVisible || currentScreenExpansionType == .timer) && vm.notchState == .closed && timerManager.isTimerActive && coordinator.timerLiveActivityEnabled && !vm.hideOnClosed {
                           TimerLiveActivity()
+                      } else if isStopwatchVisible {
+                          StopwatchLiveActivity(isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if (!isCurrentScreenExpansionVisible || currentScreenExpansionType == .reminder) && vm.notchState == .closed && reminderManager.isActive && enableReminderLiveActivity && !vm.hideOnClosed {
                           ReminderLiveActivity()
                       } else if (!isCurrentScreenExpansionVisible || currentScreenExpansionType == .recording) && vm.notchState == .closed && (recordingManager.isRecording || !recordingManager.isRecorderIdle) && Defaults[.enableScreenRecordingDetection] && !vm.hideOnClosed && !musicPairingEligible {
@@ -1581,6 +1602,10 @@ struct ContentView: View {
             return .timer
         }
 
+        if enableTimerFeature && coordinator.timerLiveActivityEnabled && timerModes.stopwatch.hasStarted {
+            return .stopwatch
+        }
+
         if enableReminderLiveActivity, reminderManager.isActive, let reminder = reminderManager.activeReminder {
             return .reminder(reminder)
         }
@@ -1612,6 +1637,9 @@ struct ContentView: View {
         switch secondary {
         case .timer:
             return timerRightWingWidth(baseWidth: baseWidth, centerBaseWidth: centerBaseWidth)
+        case .stopwatch:
+            let text = StopwatchLifecycle.compactLabel(timerModes.stopwatch.elapsed(at: Date()))
+            return max(baseWidth, 18 + TimerSupplementMetrics.countdownFrameWidth(for: text))
         case .reminder(let entry):
             return reminderRightWingWidth(for: entry, baseWidth: baseWidth, notchHeight: notchHeight, now: reminderManager.currentDate)
         case .capsLock(let showLabel):
@@ -1699,6 +1727,10 @@ struct ContentView: View {
                     Image(systemName: "timer")
                         .font(.system(size: badgeSize * 0.55, weight: .semibold))
                         .foregroundStyle(timerAccentColor)
+                case .stopwatch:
+                    Image(systemName: "stopwatch")
+                        .font(.system(size: badgeSize * 0.55, weight: .semibold))
+                        .foregroundStyle(StopwatchLiveActivity.tint)
                 case .reminder(let entry):
                     let accent = reminderColor(for: entry, now: reminderManager.currentDate)
                     Image(systemName: "clock")
@@ -1760,6 +1792,8 @@ struct ContentView: View {
                 progressStyle: timerProgressStyle,
                 notchHeight: notchHeight
             )
+        case .stopwatch:
+            MusicStopwatchSupplementView(modes: timerModes)
         case .reminder(let entry):
             MusicReminderSupplementView(
                 entry: entry,
@@ -1933,6 +1967,10 @@ struct ContentView: View {
             Orbit.shared.requestedTabMode = "today"
         } else if urgentFirst, announced == nil, visibleCommunicationCall == nil, CopyActionManager.hasLiveSuggestion {
             coordinator.currentView = .copyAction
+        } else if announced == nil, visibleCommunicationCall == nil, isStopwatchVisible {
+            // The stopwatch was in the closed notch: open on it.
+            UserDefaults.standard.set("Stopwatch", forKey: "notchflowTimerSection")
+            coordinator.currentView = .timer
         } else if announced == nil, visibleCommunicationCall == nil,
            let contextView = NotchOpenTab.viewOnOpen() {
             coordinator.currentView = contextView
@@ -2747,6 +2785,7 @@ struct ContentView: View {
 
 private enum MusicSecondaryLiveActivity: Equatable {
     case timer
+    case stopwatch
     case reminder(ReminderLiveActivityManager.ReminderEntry)
     case recording
     case focus(FocusModeType)
@@ -2757,6 +2796,8 @@ private enum MusicSecondaryLiveActivity: Equatable {
         switch self {
         case .timer:
             return "timer"
+        case .stopwatch:
+            return "stopwatch"
         case .reminder(let entry):
             return "reminder-\(entry.id)"
         case .recording:
@@ -2768,6 +2809,24 @@ private enum MusicSecondaryLiveActivity: Equatable {
         case .shelf(let count):
             return "shelf-\(count)"
         }
+    }
+}
+
+/// The stopwatch time on the right of the music wings.
+private struct MusicStopwatchSupplementView: View {
+    @ObservedObject var modes: TimerModesManager
+
+    var body: some View {
+        let running = modes.stopwatch.isRunning
+        TimelineView(.animation(minimumInterval: 1, paused: !running)) { context in
+            Text(StopwatchLifecycle.compactLabel(modes.stopwatch.elapsed(at: context.date)))
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .foregroundColor(running ? .white : .white.opacity(0.55))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.trailing, 2)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
