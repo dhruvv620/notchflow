@@ -174,6 +174,10 @@ printf '\nChecking timer modes, tab ordering and visible input regions...\n'
     "$SOURCE_DIR/tests/TimerFocusRegression.swift" -o "$BUILD_ROOT/TimerFocusRegression"
 "$BUILD_ROOT/TimerFocusRegression"
 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library \
+    "$SOURCE_DIR/DynamicIsland/helpers/AlarmPolicy.swift" \
+    "$SOURCE_DIR/tests/AlarmRegression.swift" -o "$BUILD_ROOT/AlarmRegression"
+"$BUILD_ROOT/AlarmRegression"
+/usr/bin/xcrun swiftc -swift-version 5 -parse-as-library \
     "$SOURCE_DIR/DynamicIsland/helpers/NotchTabOrderPolicy.swift" \
     "$SOURCE_DIR/tests/NotchTabOrderRegression.swift" -o "$BUILD_ROOT/NotchTabOrderRegression"
 "$BUILD_ROOT/NotchTabOrderRegression"

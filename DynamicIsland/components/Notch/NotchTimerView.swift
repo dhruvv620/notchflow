@@ -7,11 +7,11 @@ import Defaults
 import SwiftUI
 
 private enum TimerSection: String, CaseIterable, Identifiable {
-    case timer = "Timer", pomodoro = "Pomodoro", flow = "Flow", stopwatch = "Stopwatch", log = "Log"
+    case timer = "Timer", pomodoro = "Pomodoro", flow = "Flow", stopwatch = "Stopwatch", alarm = "Alarm", log = "Log"
     var id: String { rawValue }
 }
 
-/// Timers, Pomodoro, Flow mode, a stopwatch and the focus log share one tab;
+/// Timers, Pomodoro, Flow mode, a stopwatch, alarms and the focus log share one tab;
 /// secondary duration controls open in a popover.
 struct NotchTimerView: View {
     @EnvironmentObject private var vm: DynamicIslandViewModel
@@ -21,6 +21,8 @@ struct NotchTimerView: View {
     @ObservedObject private var stack = TimerStack.shared
     @ObservedObject private var flow = FlowModeManager.shared
     @ObservedObject private var intentions = FocusIntentions.shared
+    @ObservedObject private var alarms = AlarmManager.shared
+    @StateObject private var alarmDraft = AlarmDraft()
     @Default(.flowAimMinutes) private var flowAimMinutes
     @Default(.flowMaximumMinutes) private var flowMaximumMinutes
     @Default(.flowBreakRatio) private var flowBreakRatio
@@ -51,12 +53,15 @@ struct NotchTimerView: View {
 
     var body: some View {
         Group {
-            if enabled {
+            if enabled || alarms.isRinging {
                 VStack(spacing: 4) {
                     header
                     navigation
                     Group {
-                        if let pending = intentions.pending {
+                        if let ringing = alarms.ringing {
+                            // A ringing alarm comes first, whichever section is open.
+                            AlarmRingingCard(alarm: ringing)
+                        } else if let pending = intentions.pending {
                             // "Done?" comes first, whichever section is open.
                             recapCard(pending)
                         } else {
@@ -65,6 +70,7 @@ struct NotchTimerView: View {
                             case .pomodoro: pomodoroContent
                             case .flow: flowContent
                             case .stopwatch: stopwatchContent
+                            case .alarm: AlarmSectionView(draft: alarmDraft)
                             case .log: logContent
                             }
                         }
@@ -106,6 +112,25 @@ struct NotchTimerView: View {
                 Button { showConfiguration = true } label: { Image(systemName: "slider.horizontal.3") }
                     .buttonStyle(.plain).font(.system(size: 12)).help("Duration and session settings")
             }
+            if section == .alarm && !alarms.isRinging {
+                if alarmDraft.isEditing {
+                    Button("Cancel") { alarmDraft.cancelEdit() }
+                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                }
+                Button { alarmDraft.showsAll.toggle() } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "list.bullet")
+                        Text("All alarms")
+                        if !alarms.alarms.isEmpty {
+                            Text("\(alarms.alarms.count)").monospacedDigit()
+                                .padding(.horizontal, 5).background(Color.white.opacity(0.12), in: Capsule())
+                        }
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(alarmDraft.showsAll ? appearance.accentColor : Color.white.opacity(0.8))
+                }
+                .buttonStyle(.plain).help("Your saved alarms")
+            }
             primaryAction
         }
     }
@@ -134,6 +159,11 @@ struct NotchTimerView: View {
         case .flow: return flow.isWorking ? flow.state.title : (flow.breakTimer != nil ? "On a break" : "No fixed length")
         case .stopwatch: return modes.stopwatch.isRunning ? "Running" : (modes.stopwatch.hasStarted ? "Paused" : "Ready")
         case .log: return FocusIntentionPolicy.dayLabel(intentions.today)
+        case .alarm:
+            if let confirmation = alarmDraft.confirmation { return confirmation }
+            if alarmDraft.isEditing { return "Changing \(AlarmPolicy.displayLabel(alarmDraft.label))" }
+            guard let next = alarms.next else { return alarms.alarms.isEmpty ? "No alarms" : "All alarms off" }
+            return "Next: \(next.alarm.title) in \(AlarmPolicy.ringsInLabel(next.at.timeIntervalSinceNow))"
         }
     }
 
@@ -156,6 +186,10 @@ struct NotchTimerView: View {
             }
         case .log:
             EmptyView()
+        case .alarm:
+            if !alarms.isRinging {
+                actionPill(alarmDraft.isEditing ? "Save" : "Add alarm", icon: alarmDraft.isEditing ? "checkmark" : "plus") { alarmDraft.save() }
+            }
         case .stopwatch:
             actionPill(modes.stopwatch.isRunning ? "Pause" : (modes.stopwatch.hasStarted ? "Resume" : "Start"),
                        icon: modes.stopwatch.isRunning ? "pause.fill" : "play.fill") {

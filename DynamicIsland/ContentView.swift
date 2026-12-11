@@ -51,6 +51,7 @@ struct ContentView: View {
     @ObservedObject var timerModes = TimerModesManager.shared
     @ObservedObject var flowMode = FlowModeManager.shared
     @ObservedObject var focusIntentions = FocusIntentions.shared
+    @ObservedObject var alarmManager = AlarmManager.shared
     @ObservedObject var reminderManager = ReminderLiveActivityManager.shared
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var statsManager = StatsManager.shared
@@ -383,6 +384,30 @@ struct ContentView: View {
                 && !closedMusicPairingEligible(hasActiveMusicSnapshot: hasActiveMusicSnapshotNow)))
     }
 
+    /// A ringing alarm. It shows even with timers turned off, since it was set before.
+    private var isAlarmRingingVisible: Bool {
+        alarmManager.ringing != nil && canShowClosedActivity
+    }
+
+    private var isAlarmSnoozedVisible: Bool {
+        enableTimerFeature && alarmManager.ringing == nil && alarmManager.snooze != nil && canShowClosedActivity
+    }
+
+    private var isAlarmMissedVisible: Bool {
+        enableTimerFeature && alarmManager.ringing == nil && alarmManager.missed != nil && canShowClosedActivity
+    }
+
+    /// The next alarm in its last hour, when nothing else has the closed notch.
+    private var isAlarmComingUpVisible: Bool {
+        enableTimerFeature && alarmManager.comingUp != nil && canShowClosedActivity
+            && !timerManager.isTimerActive && !isFlowVisible && !isStopwatchVisible
+            && !closedMusicPairingEligible(hasActiveMusicSnapshot: hasActiveMusicSnapshotNow)
+    }
+
+    private var isAnyAlarmVisible: Bool {
+        isAlarmRingingVisible || isAlarmSnoozedVisible || isAlarmMissedVisible || isAlarmComingUpVisible
+    }
+
     /// "Done?" for a few minutes after a focus block with an intention.
     private var isFocusRecapVisible: Bool {
         enableTimerFeature && focusIntentions.showsRecapInClosedNotch && focusIntentions.pending != nil && canShowClosedActivity
@@ -490,7 +515,7 @@ struct ContentView: View {
         if isCopyActionVisible || isFocusGuardVisible || isScatterVisible || isBuildWatchVisible || isAgentActivityVisible || isFocusSummaryVisible
             || isStashDropVisible
             || isPromiseNudgeVisible || isWeeklyReportVisible || isWorkRingVisible || isStopwatchVisible
-            || isFlowVisible || isFocusRecapVisible {
+            || isFlowVisible || isFocusRecapVisible || isAnyAlarmVisible {
             width = max(width, vm.closedNotchSize.width + 8 + ClosedNotchWingsMetrics.addedWidth + closedPadding)
         }
 
@@ -1204,6 +1229,9 @@ struct ContentView: View {
                       } else if isStashDropVisible {
                           WindowStashDropActivity(isHovering: isHovering)
                               .transition(.opacity.animation(.smooth(duration: 0.18)))
+                      } else if isAlarmRingingVisible {
+                          AlarmLiveActivity(kind: .ringing, isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if isWhatsAppBannerVisible, let banner = whatsAppManager.banner {
                           WhatsAppMessageLiveActivity(banner: banner, isHovering: isHovering) {
                               coordinator.currentView = .whatsapp
@@ -1218,6 +1246,12 @@ struct ContentView: View {
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if isFocusRecapVisible {
                           FocusRecapLiveActivity(isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
+                      } else if isAlarmSnoozedVisible {
+                          AlarmLiveActivity(kind: .snoozed, isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
+                      } else if isAlarmMissedVisible {
+                          AlarmLiveActivity(kind: .missed, isHovering: isHovering)
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if isFlowVisible && flowMode.suggestsBreak {
                           FlowLiveActivity(isHovering: isHovering)
@@ -1261,6 +1295,9 @@ struct ContentView: View {
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if isStopwatchVisible {
                           StopwatchLiveActivity(isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
+                      } else if isAlarmComingUpVisible {
+                          AlarmLiveActivity(kind: .comingUp, isHovering: isHovering)
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if (!isCurrentScreenExpansionVisible || currentScreenExpansionType == .reminder) && vm.notchState == .closed && reminderManager.isActive && enableReminderLiveActivity && !vm.hideOnClosed {
                           ReminderLiveActivity()
@@ -1969,7 +2006,11 @@ struct ContentView: View {
         // Something just copied wins: its tab holds the one-tap actions.
         // "Something that needs you comes first" (Settings > General) can be turned off.
         let urgentFirst = Defaults[.notchOpenUrgentFirst]
-        if urgentFirst, announced == nil, visibleCommunicationCall == nil, AgentHub.hasPendingRequest, Defaults[.enableAgentsFeature] {
+        if announced == nil, visibleCommunicationCall == nil, alarmManager.ringing != nil {
+            // A ringing alarm: Snooze and Stop are in the Alarm section.
+            UserDefaults.standard.set("Alarm", forKey: "notchflowTimerSection")
+            coordinator.currentView = .timer
+        } else if urgentFirst, announced == nil, visibleCommunicationCall == nil, AgentHub.hasPendingRequest, Defaults[.enableAgentsFeature] {
             // An agent waiting on you comes first.
             coordinator.currentView = .agents
         } else if urgentFirst, announced == nil, visibleCommunicationCall == nil, promiseKeeper.nudge != nil {
@@ -1983,6 +2024,9 @@ struct ContentView: View {
             timeTracker.dismissWeeklyReport()
         } else if announced == nil, visibleCommunicationCall == nil, isFocusRecapVisible {
             // "Done?" was in the closed notch; the Timer tab has the answers.
+            coordinator.currentView = .timer
+        } else if announced == nil, visibleCommunicationCall == nil, isAlarmSnoozedVisible || isAlarmMissedVisible {
+            UserDefaults.standard.set("Alarm", forKey: "notchflowTimerSection")
             coordinator.currentView = .timer
         } else if urgentFirst, announced == nil, visibleCommunicationCall == nil, focusQuiet.summary != nil {
             // Right after a focus block: where the things that came in are.
@@ -2001,6 +2045,10 @@ struct ContentView: View {
         } else if announced == nil, visibleCommunicationCall == nil, isStopwatchVisible {
             // The stopwatch was in the closed notch: open on it.
             UserDefaults.standard.set("Stopwatch", forKey: "notchflowTimerSection")
+            coordinator.currentView = .timer
+        } else if announced == nil, visibleCommunicationCall == nil, isAlarmComingUpVisible {
+            // The next alarm was in the closed notch.
+            UserDefaults.standard.set("Alarm", forKey: "notchflowTimerSection")
             coordinator.currentView = .timer
         } else if announced == nil, visibleCommunicationCall == nil,
            let contextView = NotchOpenTab.viewOnOpen() {
