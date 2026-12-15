@@ -178,6 +178,10 @@ printf '\nChecking timer modes, tab ordering and visible input regions...\n'
     "$SOURCE_DIR/tests/AlarmRegression.swift" -o "$BUILD_ROOT/AlarmRegression"
 "$BUILD_ROOT/AlarmRegression"
 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library \
+    "$SOURCE_DIR/DynamicIsland/helpers/KeyboardCleanPolicy.swift" \
+    "$SOURCE_DIR/tests/KeyboardCleanRegression.swift" -o "$BUILD_ROOT/KeyboardCleanRegression"
+"$BUILD_ROOT/KeyboardCleanRegression"
+/usr/bin/xcrun swiftc -swift-version 5 -parse-as-library \
     "$SOURCE_DIR/DynamicIsland/helpers/NotchTabOrderPolicy.swift" \
     "$SOURCE_DIR/tests/NotchTabOrderRegression.swift" -o "$BUILD_ROOT/NotchTabOrderRegression"
 "$BUILD_ROOT/NotchTabOrderRegression"

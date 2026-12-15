@@ -52,6 +52,7 @@ struct ContentView: View {
     @ObservedObject var flowMode = FlowModeManager.shared
     @ObservedObject var focusIntentions = FocusIntentions.shared
     @ObservedObject var alarmManager = AlarmManager.shared
+    @ObservedObject var keyboardCleaner = KeyboardCleaner.shared
     @ObservedObject var reminderManager = ReminderLiveActivityManager.shared
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var statsManager = StatsManager.shared
@@ -404,6 +405,11 @@ struct ContentView: View {
             && !closedMusicPairingEligible(hasActiveMusicSnapshot: hasActiveMusicSnapshotNow)
     }
 
+    /// Keyboard cleaning: the keys are off for a few seconds.
+    private var isKeyboardCleanVisible: Bool {
+        keyboardCleaner.isActive && canShowClosedActivity
+    }
+
     private var isAnyAlarmVisible: Bool {
         isAlarmRingingVisible || isAlarmSnoozedVisible || isAlarmMissedVisible || isAlarmComingUpVisible
     }
@@ -515,7 +521,7 @@ struct ContentView: View {
         if isCopyActionVisible || isFocusGuardVisible || isScatterVisible || isBuildWatchVisible || isAgentActivityVisible || isFocusSummaryVisible
             || isStashDropVisible
             || isPromiseNudgeVisible || isWeeklyReportVisible || isWorkRingVisible || isStopwatchVisible
-            || isFlowVisible || isFocusRecapVisible || isAnyAlarmVisible {
+            || isFlowVisible || isFocusRecapVisible || isAnyAlarmVisible || isKeyboardCleanVisible {
             width = max(width, vm.closedNotchSize.width + 8 + ClosedNotchWingsMetrics.addedWidth + closedPadding)
         }
 
@@ -1231,6 +1237,9 @@ struct ContentView: View {
                               .transition(.opacity.animation(.smooth(duration: 0.18)))
                       } else if isAlarmRingingVisible {
                           AlarmLiveActivity(kind: .ringing, isHovering: isHovering)
+                              .transition(.opacity.animation(.smooth(duration: 0.25)))
+                      } else if isKeyboardCleanVisible {
+                          KeyboardCleanLiveActivity(isHovering: isHovering)
                               .transition(.opacity.animation(.smooth(duration: 0.25)))
                       } else if isWhatsAppBannerVisible, let banner = whatsAppManager.banner {
                           WhatsAppMessageLiveActivity(banner: banner, isHovering: isHovering) {

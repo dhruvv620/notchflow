@@ -145,6 +145,9 @@ struct DynamicIslandHeader: View {
                     
                     // Focus: nothing in the notch disturbs you until you click again.
                     FocusSessionButton()
+
+                    // Clean keyboard: all keys off for 30 seconds.
+                    KeyboardCleanButton()
                     
                     // ColorPicker button
                     if Defaults[.enableColorPickerFeature] && showColorPickerIcon{
