@@ -109,38 +109,21 @@ struct DynamicIslandHeader: View {
                 if vm.notchState == .open && !enableMinimalisticUI {
                     if showMirror {
                         Button(action: {
-                            vm.toggleCameraPreview()
+                            withAnimation(.smooth(duration: 0.25)) { vm.toggleCameraPreview() }
                         }) {
                             Capsule()
-                                .fill(Color.white.opacity(0.055))
+                                .fill(vm.isCameraExpanded ? Color.white.opacity(0.22) : Color.white.opacity(0.055))
                                 .frame(width: 30, height: 30)
                                 .overlay {
-                                    Image(systemName: "web.camera")
+                                    Image(systemName: vm.isCameraExpanded ? "web.camera.fill" : "web.camera")
                                         .foregroundColor(.white)
                                         .padding()
                                         .imageScale(.medium)
                                 }
                         }
                         .buttonStyle(PlainButtonStyle())
-                        .help("Mirror")
-                        .popover(isPresented: $vm.isCameraExpanded, arrowEdge: .bottom) {
-                            VStack(spacing: 10) {
-                                HStack {
-                                    Text("Mirror").font(.headline)
-                                    Spacer()
-                                    Button { vm.isCameraExpanded = false } label: {
-                                        Image(systemName: "xmark.circle.fill")
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Close mirror")
-                                }
-                                CameraPreviewView(webcamManager: webcamManager)
-                                    .frame(width: 220, height: 220)
-                                    .environmentObject(vm)
-                            }
-                            .padding(12)
-                            .frame(width: 244)
-                        }
+                        .help(vm.isCameraExpanded ? "Close mirror" : "Mirror: see yourself in the notch")
+                        .accessibilityLabel(vm.isCameraExpanded ? "Close mirror" : "Mirror")
                     }
                     
                     // Focus: nothing in the notch disturbs you until you click again.

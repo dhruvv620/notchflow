@@ -1422,14 +1422,22 @@ struct ContentView: View {
                   // changes cannot reflow thumbnail columns while they are moving.
                   GeometryReader { geometry in
                       ZStack(alignment: .top) {
+                          let showsMirror = vm.isCameraExpanded && visibleCallOverlay == nil
+                          let tabCovered = visibleCallOverlay != nil || showsMirror
                           expandedTabContent
                               .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
                               .id(coordinator.currentView)
                               .transition(tabSwitchTransition)
-                              .opacity(visibleCallOverlay == nil ? 1 : 0)
-                              .allowsHitTesting(visibleCallOverlay == nil)
-                              .accessibilityHidden(visibleCallOverlay != nil)
-                              .disabled(visibleCallOverlay != nil)
+                              .opacity(tabCovered ? 0 : 1)
+                              .allowsHitTesting(!tabCovered)
+                              .accessibilityHidden(tabCovered)
+                              .disabled(tabCovered)
+                          if showsMirror {
+                              // The header's camera button shows you in the notch window.
+                              NotchMirrorView()
+                                  .frame(width: geometry.size.width, height: geometry.size.height)
+                                  .transition(.opacity).zIndex(2)
+                          }
                           if let call = visibleCallOverlay {
                               CallIslandView(call: call)
                                   .frame(width: geometry.size.width, height: geometry.size.height)

@@ -3848,7 +3848,7 @@ struct Appearance: View {
 
             Section {
                 SettingsToggle(key: .showMirror, title: "Mirror",
-                               detail: checkVideoInput() ? "A camera button to check how you look before a call." : "Needs a camera.",
+                               detail: checkVideoInput() ? "A camera button in the open notch that shows you in the notch, to check how you look before a call." : "Needs a camera.",
                                highlightID: highlightID("Enable Dynamic mirror"))
                     .disabled(!checkVideoInput())
                 Picker("Mirror shape", selection: $mirrorShape) {
